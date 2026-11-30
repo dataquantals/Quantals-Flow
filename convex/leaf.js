@@ -19,12 +19,36 @@ export const getWorkspace = query({
       curSpaceId: existing.curSpaceId,
       uid: existing.uid,
       cid: existing.cid,
+      spaceCount: existing.spaceCount,
+      pageCount: existing.pageCount,
       updatedAt: existing.updatedAt
     };
   }
 });
 
-/** Upsert the authenticated user's Leaf workspace. */
+/** List normalized Leaf pages for the authenticated user (optionally filtered by spaceId). */
+export const listPages = query({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    spaceId: v.optional(v.string())
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    if (args.spaceId) {
+      return await ctx.db
+        .query('leafPages')
+        .withIndex('by_user_space', (q) => q.eq('userId', userId).eq('spaceId', args.spaceId))
+        .collect();
+    }
+    return await ctx.db
+      .query('leafPages')
+      .withIndex('by_user', (q) => q.eq('userId', userId))
+      .collect();
+  }
+});
+
+/** Upsert the authenticated user's Leaf workspace and sync normalized `leafPages` rows. */
 export const saveWorkspace = mutation({
   args: {
     secret: v.string(),
@@ -39,12 +63,22 @@ export const saveWorkspace = mutation({
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
+    const now = args.updatedAt || Date.now();
+
+    let parsedSpaces = {};
+    let parsedPages = {};
+    try { parsedSpaces = JSON.parse(args.spacesJson || '{}') || {}; } catch {}
+    try { parsedPages = JSON.parse(args.pagesJson || '{}') || {}; } catch {}
+
+    const spaceCount = Object.keys(parsedSpaces).length;
+    const pageEntries = Object.entries(parsedPages);
+    const pageCount = pageEntries.length;
+
     const existing = await ctx.db
       .query('leafWorkspaces')
       .withIndex('by_user', (q) => q.eq('userId', userId))
       .first();
 
-    const now = args.updatedAt || Date.now();
     const doc = {
       userId,
       spacesJson: args.spacesJson,
@@ -53,6 +87,8 @@ export const saveWorkspace = mutation({
       curSpaceId: args.curSpaceId,
       uid: args.uid,
       cid: args.cid,
+      spaceCount,
+      pageCount,
       updatedAt: now
     };
 
@@ -60,6 +96,42 @@ export const saveWorkspace = mutation({
       ? (await ctx.db.patch(existing._id, doc), existing._id)
       : await ctx.db.insert('leafWorkspaces', doc);
 
-    return { id, updatedAt: now };
+    // Sync normalized `leafPages` table for indexed per-page queries
+    const existingRows = await ctx.db
+      .query('leafPages')
+      .withIndex('by_user', (q) => q.eq('userId', userId))
+      .collect();
+    const byPageId = new Map(existingRows.map((row) => [row.pageId, row]));
+    const activeIds = new Set();
+
+    for (const [pageId, page] of pageEntries) {
+      if (!page || typeof page !== 'object') continue;
+      activeIds.add(pageId);
+      const updatedMs = page.updated ? new Date(page.updated).getTime() : now;
+      const rowDoc = {
+        userId,
+        pageId: String(page.id || pageId),
+        spaceId: String(page.space || 'ws'),
+        parentId: page.parent ? String(page.parent) : undefined,
+        title: String(page.title || 'Untitled').slice(0, 200),
+        icon: page.icon ? String(page.icon).slice(0, 16) : undefined,
+        status: String(page.status || 'Draft'),
+        html: String(page.html || ''),
+        author: String(page.author || 'You'),
+        starred: Boolean(page.star),
+        updatedAt: Number.isFinite(updatedMs) ? updatedMs : now
+      };
+      const prev = byPageId.get(pageId);
+      if (prev) await ctx.db.patch(prev._id, rowDoc);
+      else await ctx.db.insert('leafPages', rowDoc);
+    }
+
+    for (const row of existingRows) {
+      if (!activeIds.has(row.pageId)) {
+        await ctx.db.delete(row._id);
+      }
+    }
+
+    return { id, spaceCount, pageCount, updatedAt: now };
   }
 });

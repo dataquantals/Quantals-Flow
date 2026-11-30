@@ -758,3 +758,108 @@ export async function checkConvexConnection() {
   }
   return info;
 }
+
+/* ------------------------------------------------------------------ *
+ * Multi-Tenant Organisations & Memberships (organizations, orgMemberships)
+ * ------------------------------------------------------------------ */
+
+export async function getUserOrgsFromConvex(userId) {
+  if (!userId || config.isTest) return [];
+  try {
+    const rows = await convexQuery('orgs:listUserOrgs', { userId: String(userId) });
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+export function syncOrgToConvex(ownerUserId, org) {
+  if (!ownerUserId || !org || !org.id || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:upsertOrganization', {
+    userId: String(ownerUserId),
+    orgId: String(org.id),
+    clerkOrgId: org.clerkOrgId ? String(org.clerkOrgId) : undefined,
+    name: String(org.name || ''),
+    slug: String(org.slug || ''),
+    logoUrl: org.logoUrl ? String(org.logoUrl) : undefined,
+    orgType: String(org.orgType || 'Business'),
+    industry: org.industry ? String(org.industry) : undefined,
+    country: org.country ? String(org.country) : undefined,
+    timezone: org.timezone ? String(org.timezone) : undefined,
+    teamSize: org.teamSize ? String(org.teamSize) : undefined,
+    website: org.website ? String(org.website) : undefined,
+    description: org.description ? String(org.description) : undefined,
+    modulesJson: JSON.stringify(Array.isArray(org.modules) ? org.modules : []),
+    plan: String(org.plan || 'free'),
+    seatLimit: Number(org.seatLimit) || 5,
+    billingEmail: org.billingEmail ? String(org.billingEmail) : undefined,
+    settingsJson: JSON.stringify(org.settings && typeof org.settings === 'object' ? org.settings : {}),
+    createdAt: Number(org.createdAt) || Date.now(),
+    updatedAt: Number(org.updatedAt) || Date.now()
+  }).catch(() => null);
+}
+
+export function syncOrgMembershipToConvex(actorUserId, membership) {
+  if (!actorUserId || !membership || !membership.orgId || !membership.memberUserId || config.isTest) {
+    return Promise.resolve(null);
+  }
+  return convexMutation('orgs:upsertMembership', {
+    userId: String(actorUserId),
+    membershipId: String(membership.id || `mem_${membership.orgId}_${membership.memberUserId}`),
+    orgId: String(membership.orgId),
+    memberUserId: String(membership.memberUserId),
+    role: String(membership.role || 'MEMBER'),
+    departmentId: membership.departmentId ? String(membership.departmentId) : undefined,
+    teamId: membership.teamId ? String(membership.teamId) : undefined,
+    jobTitle: membership.jobTitle ? String(membership.jobTitle) : undefined,
+    availability: membership.availability ? String(membership.availability) : undefined,
+    workload: Number.isFinite(Number(membership.workload)) ? Number(membership.workload) : undefined,
+    location: membership.location ? String(membership.location) : undefined,
+    joinedAt: Number(membership.joinedAt) || Date.now()
+  }).catch(() => null);
+}
+
+export function deleteOrgFromConvex(actorUserId, orgId) {
+  if (!actorUserId || !orgId || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:deleteOrganization', {
+    userId: String(actorUserId),
+    orgId: String(orgId)
+  }).catch(() => null);
+}
+
+/* ------------------------------------------------------------------ *
+ * Immutable Activity Logs (activityLogs)
+ * ------------------------------------------------------------------ */
+
+export function syncActivityToConvex(entry) {
+  if (!entry || !entry.logId || config.isTest) return Promise.resolve(null);
+  return convexMutation('activity:record', {
+    logId: String(entry.logId),
+    userId: String(entry.userId || 'System'),
+    orgId: entry.orgId ? String(entry.orgId) : undefined,
+    actorName: String(entry.actorName || 'System'),
+    actorEmail: entry.actorEmail ? String(entry.actorEmail) : undefined,
+    actorAvatar: entry.actorAvatar ? String(entry.actorAvatar) : undefined,
+    actionType: String(entry.actionType || 'System'),
+    description: String(entry.description || ''),
+    targetName: entry.targetName ? String(entry.targetName) : undefined,
+    targetLink: entry.targetLink ? String(entry.targetLink) : undefined,
+    targetId: entry.targetId ? String(entry.targetId) : undefined,
+    metadataJson: String(entry.metadataJson || '{}'),
+    createdAt: Number(entry.createdAt) || Date.now()
+  }).catch(() => null);
+}
+
+export async function getActivityLogsFromConvex(userId, { isAdmin = false, limit = 100 } = {}) {
+  if (!userId || config.isTest) return [];
+  try {
+    const rows = await convexQuery('activity:list', {
+      userId: String(userId),
+      isAdmin: Boolean(isAdmin),
+      limit: Number(limit) || 100
+    });
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}

@@ -371,9 +371,28 @@ export default defineSchema({
     curSpaceId: v.optional(v.string()),
     uid: v.optional(v.number()),
     cid: v.optional(v.number()),
+    spaceCount: v.optional(v.number()),
+    pageCount: v.optional(v.number()),
     updatedAt: v.number()
   })
     .index('by_user', ['userId']),
+
+  leafPages: defineTable({
+    userId: v.string(),
+    pageId: v.string(),
+    spaceId: v.string(),
+    parentId: v.optional(v.string()),
+    title: v.string(),
+    icon: v.optional(v.string()),
+    status: v.string(),
+    html: v.string(),
+    author: v.string(),
+    starred: v.boolean(),
+    updatedAt: v.number()
+  })
+    .index('by_user', ['userId'])
+    .index('by_user_page', ['userId', 'pageId'])
+    .index('by_user_space', ['userId', 'spaceId']),
 
   /* ================================================================== *
    * Knowledge Hub & Organisational OS Workspaces
@@ -526,5 +545,73 @@ export default defineSchema({
     message: v.optional(v.string()),
     createdAt: v.number()
   })
-    .index('by_email', ['email'])
+    .index('by_email', ['email']),
+
+  /* ================================================================== *
+   * Multi-Tenant Organisations & RBAC Memberships
+   * ================================================================== */
+  organizations: defineTable({
+    orgId: v.string(),
+    ownerUserId: v.string(),
+    clerkOrgId: v.optional(v.string()),
+    name: v.string(),
+    slug: v.string(),
+    logoUrl: v.optional(v.string()),
+    orgType: v.string(),
+    industry: v.optional(v.string()),
+    country: v.optional(v.string()),
+    timezone: v.optional(v.string()),
+    teamSize: v.optional(v.string()),
+    website: v.optional(v.string()),
+    description: v.optional(v.string()),
+    modulesJson: v.string(),
+    plan: v.string(),
+    seatLimit: v.number(),
+    billingEmail: v.optional(v.string()),
+    settingsJson: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_org_id', ['orgId'])
+    .index('by_owner', ['ownerUserId'])
+    .index('by_slug', ['slug']),
+
+  orgMemberships: defineTable({
+    membershipId: v.string(),
+    orgId: v.string(),
+    userId: v.string(),
+    role: v.string(),
+    departmentId: v.optional(v.string()),
+    teamId: v.optional(v.string()),
+    jobTitle: v.optional(v.string()),
+    availability: v.optional(v.string()),
+    workload: v.optional(v.number()),
+    location: v.optional(v.string()),
+    joinedAt: v.number()
+  })
+    .index('by_org', ['orgId'])
+    .index('by_user', ['userId'])
+    .index('by_org_user', ['orgId', 'userId']),
+
+  /* ================================================================== *
+   * Immutable Activity / Audit Logs
+   * ================================================================== */
+  activityLogs: defineTable({
+    logId: v.string(),
+    userId: v.string(),
+    orgId: v.optional(v.string()),
+    actorName: v.string(),
+    actorEmail: v.optional(v.string()),
+    actorAvatar: v.optional(v.string()),
+    actionType: v.string(),
+    description: v.string(),
+    targetName: v.optional(v.string()),
+    targetLink: v.optional(v.string()),
+    targetId: v.optional(v.string()),
+    metadataJson: v.string(),
+    createdAt: v.number()
+  })
+    .index('by_user', ['userId'])
+    .index('by_created', ['createdAt'])
+    .index('by_action', ['actionType'])
 });

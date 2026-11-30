@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var STORAGE_KEY = 'qf_leaf_workspace_v1';
+  var STORAGE_KEY_PREFIX = 'qf_leaf_workspace_v2_';
 
   function initLeafWorkspace() {
     var root = document.getElementById('leaf-app');
@@ -32,21 +32,23 @@
     var scroller = $('#lf-scroller');
     if (!ed || !titleEl || !subEl || !scroller) return;
 
-    /* ---------- users & chrome auth ---------- */
-    var USERS = [
-      { n: 'Alex Morgan', c: '#1868db' },
-      { n: 'Priya Nair', c: '#6e5dc6' },
-      { n: 'Sam Rivera', c: '#c25100' },
-      { n: 'Jordan Lee', c: '#1f845a' },
-      { n: 'Mei Tanaka', c: '#ae2e24' }
-    ];
-    var ME = { n: 'You', c: '#0b6e99' };
+    /* ---------- users & chrome auth (live from /api/auth/me & org directory) ---------- */
+    var PALETTE = ['#1868db', '#6e5dc6', '#c25100', '#1f845a', '#ae2e24', '#0b6e99'];
+    var USERS = [];
+    var ME = { id: '', n: 'You', c: '#0b6e99' };
+    var currentStorageKey = null;
+
+    function getStorageKey() {
+      return currentStorageKey;
+    }
 
     function wireChrome(user) {
       if (!user) return;
       window.__qfUser = user;
       var name = (user.name && user.name.trim()) ? user.name.trim() : (user.email || 'You');
+      ME.id = String(user.id || '');
       ME.n = name;
+      if (ME.id) currentStorageKey = STORAGE_KEY_PREFIX + ME.id;
       var initEl = document.getElementById('dash-initial');
       if (initEl) {
         var img = user.avatar_url || user.avatarUrl || user.imageUrl || user.avatar;
@@ -67,13 +69,33 @@
       if (meAv) meAv.innerHTML = avatar(ME.n, 32);
     }
 
-    fetch('/api/auth/me', { credentials: 'same-origin' })
+    // Hydrate real organisation collaborators for @mentions & avatars
+    function loadOrgCollaborators() {
+      fetch('/api/orgs/current/directory', { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.ok || !Array.isArray(d.members)) return;
+          USERS = d.members.map(function (m, idx) {
+            return { n: (m.name || m.email || 'Member').trim(), c: PALETTE[idx % PALETTE.length] };
+          });
+        })
+        .catch(function () {});
+    }
+
+    var authReadyPromise = fetch('/api/auth/me', { credentials: 'same-origin' })
       .then(function (r) {
         if (r.status === 401) { window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/')); return null; }
         return r.ok ? r.json() : null;
       })
-      .then(function (d) { if (d && d.user) wireChrome(d.user); })
-      .catch(function () {});
+      .then(function (d) {
+        if (d && d.user) {
+          wireChrome(d.user);
+          loadOrgCollaborators();
+          return d.user;
+        }
+        return null;
+      })
+      .catch(function () { return null; });
 
     var ini = function (n) { return String(n || 'U').split(' ').map(function (x) { return x[0] || ''; }).join('').slice(0, 2).toUpperCase(); };
     var colorOf = function (n) {
@@ -103,16 +125,13 @@
       setTimeout(function () { if (t.parentNode) t.remove(); }, 2400);
     }
 
-    /* ---------- page store + localStorage persistence ---------- */
+    /* ---------- page store + Convex-first persistence ---------- */
     var pages = {};
     var spaces = {
-      kb: { id: 'kb', name: 'Knowledge Base', icon: '📚', color: '#1868db', desc: 'Company-wide documentation, project plans, and team handbooks.', roots: [] },
-      eng: { id: 'eng', name: 'Engineering', icon: '🛠️', color: '#6e5dc6', desc: 'Runbooks, architecture decisions, and release processes.', roots: [] },
-      hr: { id: 'hr', name: 'People and Culture', icon: '🌱', color: '#1f845a', desc: 'Benefits, policies, and onboarding resources for every team member.', roots: [] },
-      mkt: { id: 'mkt', name: 'Marketing', icon: '📣', color: '#c25100', desc: 'Campaign calendars, brand guidelines, and launch assets.', roots: [] }
+      ws: { id: 'ws', name: 'Workspace Docs', icon: '🌿', color: '#1868db', desc: 'Your collaborative documents and knowledge pages.', roots: [] }
     };
-    var uid = 100, cid = 10, cur = 'q4', curSpace = 'kb', view = 'page';
-    var rootsOf = function () { return spaces[curSpace].roots; };
+    var uid = 100, cid = 10, cur = 'welcome', curSpace = 'ws', view = 'page';
+    var rootsOf = function () { return (spaces[curSpace] && spaces[curSpace].roots) || []; };
 
     /* ---------- Board-Scoped Workspace Connection (?board=<id>&title=<title>) ---------- */
     var urlParams = new URLSearchParams(window.location.search || '');
@@ -280,9 +299,9 @@
     function mk(id, icon, title, o) {
       o = o || {};
       pages[id] = {
-        id: id, icon: icon, title: title, space: o.sp || 'kb', sub: o.sub || '',
-        html: o.html || stub(title), status: o.status || 'Draft', author: o.author || 'Alex Morgan',
-        updated: o.updated || new Date(Date.now() - 864e5 * (o.ago || 3)),
+        id: id, icon: icon, title: title, space: o.sp || 'ws', sub: o.sub || '',
+        html: o.html || stub(title), status: o.status || 'Draft', author: o.author || ME.n || 'You',
+        updated: o.updated || new Date(Date.now() - 864e5 * (o.ago || 0)),
         children: [], parent: null, expanded: Boolean(o.exp), threads: [], pc: [], versions: [],
         star: false, watch: false, published: o.pub !== false
       };
@@ -294,57 +313,48 @@
       else spaces[pages[c].space].roots.push(c);
     }
 
-    function seedDefaults() {
-      var sampleTpl = document.getElementById('leafSampleQ4');
-      var sampleHtml = sampleTpl ? sampleTpl.innerHTML : stub('Q4 Platform Launch Plan');
-      mk('home', '🏠', 'Knowledge Base Home', { sub: 'Start here to find team documentation.', ago: 12 });
-      mk('proj', '🚀', 'Project Docs', { exp: true, status: 'Verified', ago: 6, sub: 'Plans, specifications, and decisions for active projects.' });
-      mk('q4', '📝', 'Q4 Platform Launch Plan', { sub: 'Scope, milestones, and owners for the December launch.', status: 'In review', ago: 0, html: sampleHtml });
-      mk('road', '🧭', 'Roadmap');
-      mk('arch', '📐', 'Architecture', { exp: true, status: 'Verified' });
-      mk('api', '🔌', 'API Guidelines');
-      mk('team', '👥', 'Team Handbook', { exp: true, status: 'Verified' });
-      mk('leave', '🌴', 'Leave Policy', { status: 'Verified' });
-      mk('onb', '🎓', 'Onboarding Guide');
-      mk('meet', '🧪', 'Meeting Notes');
-      mk('sprint', '📅', 'Sprint Review', { status: 'Draft', pub: false });
-      link(null, 'home'); link(null, 'proj'); link('proj', 'q4'); link('proj', 'road'); link('proj', 'arch'); link('arch', 'api');
-      link(null, 'team'); link('team', 'leave'); link('team', 'onb'); link(null, 'meet'); link('meet', 'sprint');
-
-      mk('ehome', '🛠️', 'Engineering Home', { sp: 'eng', author: 'Sam Rivera', ago: 9, status: 'Verified', sub: 'Start here for engineering processes and tools.' });
-      mk('runb', '📘', 'Runbooks', { sp: 'eng', exp: true, author: 'Sam Rivera', ago: 2, status: 'Verified' });
-      mk('inc', '🚨', 'Incident Response', { sp: 'eng', author: 'Jordan Lee', ago: 1, status: 'In review', html: '<h1>Incident Response</h1><p>When an alert fires, the on-call engineer acknowledges the page within 5 minutes and opens a dedicated incident channel.</p><h2>Severity levels</h2><ul><li>SEV1: customer-facing outage</li><li>SEV2: degraded performance</li><li>SEV3: minor issue with a workaround</li></ul>' });
-      mk('dep', '🚢', 'Deploy Process', { sp: 'eng', author: 'Sam Rivera', ago: 4, html: '<h1>Deploy Process</h1><p>Every release passes the automated test suite, a canary rollout to 5% of traffic, and a health check before full rollout.</p><h2>Rollback</h2><p>If the error rate exceeds 1% during the canary stage, the pipeline rolls back automatically.</p>' });
-      mk('hhome', '🌱', 'People and Culture Home', { sp: 'hr', author: 'Mei Tanaka', ago: 15, status: 'Verified' });
-      mk('ben', '🩺', 'Benefits Guide', { sp: 'hr', author: 'Mei Tanaka', ago: 7, status: 'Verified', html: '<h1>Benefits Guide</h1><p>All full-time employees receive health insurance, a retirement plan with employer matching, and 25 days of annual leave.</p><h2>Enrollment</h2><p>New employees must complete enrollment within 30 days of their start date.</p>' });
-      mk('mhome', '📣', 'Marketing Home', { sp: 'mkt', author: 'Priya Nair', ago: 20 });
-      mk('camp', '🗓️', 'Campaign Calendar', { sp: 'mkt', author: 'Priya Nair', ago: 1, status: 'In review', html: '<h1>Campaign Calendar</h1><p>The Q4 platform launch campaign starts on Dec 2 with a teaser email, followed by a webinar on Dec 9.</p><h2>Channels</h2><ul><li>Email newsletter</li><li>Product blog</li><li>Social media</li></ul>' });
-      link(null, 'ehome'); link(null, 'runb'); link('runb', 'inc'); link('runb', 'dep'); link(null, 'hhome'); link('hhome', 'ben'); link(null, 'mhome'); link('mhome', 'camp');
-
-      pages.q4.threads = [{ id: 'c1', quote: 'median page load time', resolved: false, msgs: [{ by: 'Priya Nair', text: 'Should this target the 75th percentile instead of the median? Our dashboards report p75.', t: Date.now() - 36e5 * 5 }, { by: 'Alex Morgan', text: 'Good point. I will confirm with the performance team.', t: Date.now() - 36e5 * 3 }] }];
-      pages.q4.pc = [{ by: 'Sam Rivera', text: 'The load test environment is ready. I will share the first results on Dec 1.', t: Date.now() - 864e5 }];
-      pages.q4.versions = [
-        { n: 2, t: new Date(Date.now() - 864e5 * 2), by: 'Priya Nair', title: 'Q4 Platform Launch Plan', html: '<h1>Overview</h1><p>Draft scope for the Q4 Platform Launch. Milestones and owners are still being confirmed.</p><h2>Goals</h2><ul><li>Reduce median page load time</li><li>Keep the error rate low</li></ul>' },
-        { n: 1, t: new Date(Date.now() - 864e5 * 6), by: 'Alex Morgan', title: 'Q4 launch notes', html: '<h1>Overview</h1><p>Initial notes for the launch. This page will be expanded after the planning workshop.</p>' }
-      ];
+    function seedBlankWorkspace() {
+      pages = {};
+      spaces = {
+        ws: { id: 'ws', name: 'Workspace Docs', icon: '🌿', color: '#1868db', desc: 'Your collaborative documents and knowledge pages.', roots: [] }
+      };
+      mk('welcome', '🌿', 'Getting Started', {
+        sp: 'ws',
+        sub: 'Your personal Leaf workspace synced with Convex.',
+        status: 'Draft',
+        author: ME.n || 'You',
+        ago: 0,
+        html: '<h1>Getting Started</h1><p>Start typing here, or press <b>/</b> on a new line to insert headings, callouts, tables, code blocks, or images.</p>'
+      });
+      link(null, 'welcome');
+      cur = 'welcome';
+      curSpace = 'ws';
     }
 
     var convexSyncTimer = null;
     var localUpdatedAt = 0;
+    var isHydratedFromConvex = false;
 
     function buildWorkspaceSnapshot() {
       return { pages: pages, spaces: spaces, cur: cur, curSpace: curSpace, uid: uid, cid: cid, updatedAt: localUpdatedAt || Date.now() };
     }
 
+    function setSaveIndicator(text) {
+      var saveEl = $('#lf-saveState');
+      if (saveEl) saveEl.textContent = text;
+    }
+
     function pushWorkspaceToConvex(keepalive) {
       var snapshot = buildWorkspaceSnapshot();
       if (!navigator.onLine) {
+        setSaveIndicator('Offline — queued');
         if (window.QFSyncStatus) {
           window.QFSyncStatus.enqueue('/api/leaf', 'PUT', snapshot);
           window.QFSyncStatus.set('offline');
         }
-        return Promise.resolve();
+        return Promise.resolve(false);
       }
+      if (!keepalive) setSaveIndicator('Syncing…');
       if (window.QFSyncStatus && !keepalive) window.QFSyncStatus.set('syncing');
       return fetch('/api/leaf', {
         method: 'PUT',
@@ -354,23 +364,40 @@
         body: JSON.stringify(snapshot)
       })
         .then(function (r) {
-          if (r && r.ok && window.QFSyncStatus && !keepalive) window.QFSyncStatus.set('saved');
-          return r;
+          if (r && r.status === 401) {
+            window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/'));
+            return false;
+          }
+          if (!r || !r.ok) {
+            throw new Error('HTTP ' + (r ? r.status : 'network'));
+          }
+          if (!keepalive) {
+            setSaveIndicator('Saved');
+            if (window.QFSyncStatus) window.QFSyncStatus.set('saved');
+          }
+          return true;
         })
         .catch(function () {
+          if (!keepalive) {
+            setSaveIndicator('Sync failed — retrying');
+            toast('Could not sync Leaf changes to Convex. Changes are cached locally.');
+          }
           if (window.QFSyncStatus) {
             window.QFSyncStatus.enqueue('/api/leaf', 'PUT', snapshot);
             if (!navigator.onLine) window.QFSyncStatus.set('offline');
           }
+          return false;
         });
     }
 
     function persistStore() {
       localUpdatedAt = Date.now();
       var snapshot = buildWorkspaceSnapshot();
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-      } catch (e) {}
+      var key = getStorageKey();
+      if (key) {
+        try { localStorage.setItem(key, JSON.stringify(snapshot)); } catch (e) {}
+      }
+      setSaveIndicator(navigator.onLine ? 'Saving…' : 'Offline — queued');
       if (window.QFSyncStatus) window.QFSyncStatus.set(navigator.onLine ? 'saving' : 'offline');
       clearTimeout(convexSyncTimer);
       convexSyncTimer = setTimeout(function () {
@@ -401,42 +428,73 @@
       return true;
     }
 
-    function hydrateStore() {
-      try {
-        var raw = localStorage.getItem(STORAGE_KEY);
-        if (raw && applyWorkspaceData(JSON.parse(raw))) return;
-      } catch (e) {}
-      seedDefaults();
-    }
-    hydrateStore();
+    seedBlankWorkspace();
 
     function hydrateFromConvex() {
-      fetch('/api/leaf', { credentials: 'same-origin' })
-        .then(function (r) { return r.ok ? r.json() : null; })
+      setSaveIndicator('Loading workspace…');
+      ed.setAttribute('aria-busy', 'true');
+      return authReadyPromise
+        .then(function () {
+          var key = getStorageKey();
+          if (key) {
+            try {
+              var raw = localStorage.getItem(key);
+              if (raw && applyWorkspaceData(JSON.parse(raw))) {
+                if (isBoardScoped) { ensureBoardSpace(); load(); }
+                else if (view === 'home') showHome(true);
+                else load();
+              }
+            } catch (e) {}
+          }
+          return fetch('/api/leaf', { credentials: 'same-origin', cache: 'no-store' });
+        })
+        .then(function (r) {
+          if (r && r.status === 401) {
+            window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/'));
+            return null;
+          }
+          if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : 'network'));
+          return r.json();
+        })
         .then(function (d) {
+          isHydratedFromConvex = true;
+          ed.removeAttribute('aria-busy');
           if (!d) return;
           if (!d.workspace) {
-            // First time connecting this account to Convex — push existing local spaces/pages up
+            // Brand-new account in Convex: seed clean starter page (no fake demo data) and persist
+            if (!localUpdatedAt) seedBlankWorkspace();
+            if (isBoardScoped) ensureBoardSpace();
             localUpdatedAt = localUpdatedAt || Date.now();
+            if (view === 'home' && !isBoardScoped) showHome(true);
+            else load();
             pushWorkspaceToConvex(false);
             return;
           }
           var remoteTs = Number(d.workspace.updatedAt) || 0;
-          if (!localUpdatedAt || remoteTs > localUpdatedAt) {
+          if (!localUpdatedAt || remoteTs >= localUpdatedAt) {
             if (applyWorkspaceData(d.workspace)) {
-              try { localStorage.setItem(STORAGE_KEY, JSON.stringify(d.workspace)); } catch (e) {}
+              var key = getStorageKey();
+              if (key) {
+                try { localStorage.setItem(key, JSON.stringify(d.workspace)); } catch (e) {}
+              }
               if (isBoardScoped) {
-                ensureBoardSpace();
+                var created = ensureBoardSpace();
                 load();
+                if (created) persistStore();
               } else if (view === 'home') showHome(true);
               else load();
             }
+            setSaveIndicator('Saved');
           } else if (localUpdatedAt > remoteTs) {
-            // Local has newer unsynced edits — push them to Convex
+            // Local user-scoped cache has newer unsynced edits — push to Convex
             pushWorkspaceToConvex(false);
           }
         })
-        .catch(function () {});
+        .catch(function () {
+          ed.removeAttribute('aria-busy');
+          setSaveIndicator('Offline mode');
+          toast('Could not reach Convex — working from local cache.');
+        });
     }
 
     /* ---------- selection helpers ---------- */

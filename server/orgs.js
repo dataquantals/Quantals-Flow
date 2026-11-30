@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { createClerkOrganization, inviteClerkOrganizationMember } from './clerk.js';
+import { syncOrgToConvex, syncOrgMembershipToConvex, deleteOrgFromConvex } from './convex.js';
 
 /**
  * Multi-Tenant Enterprise Organisation Engine (`server/orgs.js`)
@@ -488,7 +489,24 @@ export async function createOrganization({
     }
   }
 
-  return getActiveOrgContext(owner.id);
+  const ctx = getActiveOrgContext(owner.id);
+  if (ctx.activeOrg) {
+    syncOrgToConvex(owner.id, ctx.activeOrg);
+    syncOrgMembershipToConvex(owner.id, {
+      id: memId,
+      orgId: id,
+      memberUserId: owner.id,
+      role: 'OWNER',
+      departmentId: defaultDeptId,
+      teamId: defaultTeamId,
+      jobTitle: owner.title || 'Founder / Owner',
+      availability: 'Available',
+      workload: 45,
+      location: country || '',
+      joinedAt: now
+    });
+  }
+  return ctx;
 }
 
 export function updateOrganization({ orgId, actor, patch }) {
@@ -542,7 +560,9 @@ export function updateOrganization({ orgId, actor, patch }) {
     orgId
   );
 
-  return hydrateOrg(db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId), mem);
+  const hydrated = hydrateOrg(db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId), mem);
+  if (hydrated) syncOrgToConvex(actor.id, hydrated);
+  return hydrated;
 }
 
 export function deleteOrganization({ orgId, actor }) {
@@ -554,6 +574,7 @@ export function deleteOrganization({ orgId, actor }) {
     throw err;
   }
   db.prepare('DELETE FROM organizations WHERE id = ?').run(orgId);
+  deleteOrgFromConvex(actor.id, orgId);
   return { ok: true };
 }
 

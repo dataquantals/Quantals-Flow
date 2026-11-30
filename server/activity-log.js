@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
+import { syncActivityToConvex } from './convex.js';
 
 /**
  * Immutable Activity Log Engine (`server/activity-log.js`)
@@ -146,6 +147,12 @@ export function recordActivity({
       ...(extra && typeof extra === 'object' ? { details: extra } : {})
     };
 
+    const cleanDesc = String(description || `${normalizedAction} ${targetName || 'event'}`).slice(0, 600);
+    const cleanTargetName = targetName.slice(0, 200);
+    const cleanTargetLink = targetLink.slice(0, 400);
+    const cleanTargetId = targetId.slice(0, 120);
+    const metaJson = JSON.stringify(metadata);
+
     insertStmt.run(
       id,
       timestamp,
@@ -154,12 +161,26 @@ export function recordActivity({
       actorEmail,
       actorAvatar,
       normalizedAction,
-      String(description || `${normalizedAction} ${targetName || 'event'}`).slice(0, 600),
-      targetName.slice(0, 200),
-      targetLink.slice(0, 400),
-      targetId.slice(0, 120),
-      JSON.stringify(metadata)
+      cleanDesc,
+      cleanTargetName,
+      cleanTargetLink,
+      cleanTargetId,
+      metaJson
     );
+    syncActivityToConvex({
+      logId: id,
+      userId: actorId,
+      actorName,
+      actorEmail,
+      actorAvatar,
+      actionType: normalizedAction,
+      description: cleanDesc,
+      targetName: cleanTargetName,
+      targetLink: cleanTargetLink,
+      targetId: cleanTargetId,
+      metadataJson: metaJson,
+      createdAt: timestamp
+    });
     return id;
   } catch {
     return null;
