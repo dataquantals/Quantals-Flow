@@ -1866,22 +1866,26 @@ export function createApi(limiter) {
       }
     },
 
-    /** GET /api/leaf — Load Leaf workspace (Redis cache-aside -> Convex) */
+    /** GET /api/leaf — Load Leaf workspace (Redis cache-aside -> Convex; ?fresh=1 bypasses cache) */
     async getLeafApi(req, res) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       try {
+        const reqUrl = new URL(req.url || '/api/leaf', 'http://localhost');
+        const forceFresh = reqUrl.searchParams.get('fresh') === '1';
         const cacheKey = `leaf:${user.id}`;
-        const cached = await cacheGet(cacheKey);
-        if (cached && cached.workspace) {
-          return sendJson(res, 200, { ok: true, workspace: cached.workspace, cache: 'hit' });
+        if (!forceFresh) {
+          const cached = await cacheGet(cacheKey);
+          if (cached && cached.workspace) {
+            return sendJson(res, 200, { ok: true, workspace: cached.workspace, cache: 'hit' });
+          }
         }
         const saved = await getLeafFromConvex(user.id);
         if (saved) {
           cacheSet(cacheKey, { workspace: saved }, 120).catch(() => {});
           indexLeafPagesInRedis(user.id, saved.pages).catch(() => {});
         }
-        return sendJson(res, 200, { ok: true, workspace: saved || null });
+        return sendJson(res, 200, { ok: true, workspace: saved || null, cache: forceFresh ? 'bypass' : 'miss' });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message || 'Failed to load Leaf workspace.' });
       }

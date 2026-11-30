@@ -134,14 +134,43 @@
     var rootsOf = function () { return (spaces[curSpace] && spaces[curSpace].roots) || []; };
 
     /* ---------- Board-Scoped Workspace Connection (?board=<id>&title=<title>) ---------- */
+    function safeDecodeParam(raw) {
+      var val = String(raw || '').trim();
+      if (!val) return '';
+      // Handle occasional double-encoded query params (e.g. AI%2520Business%2520Ideas)
+      try {
+        if (/%[0-9A-Fa-f]{2}/.test(val)) {
+          var decoded = decodeURIComponent(val);
+          if (decoded) val = decoded;
+        }
+      } catch (e) {}
+      return val.trim();
+    }
+
     var urlParams = new URLSearchParams(window.location.search || '');
-    var linkedBoardId = (urlParams.get('board') || '').trim();
-    var linkedBoardTitle = (urlParams.get('title') || '').trim() || 'Workspace Docs';
-    var linkedModulesParam = (urlParams.get('modules') || '').trim();
+    var linkedBoardId = safeDecodeParam(urlParams.get('board'));
+    var linkedBoardTitle = safeDecodeParam(urlParams.get('title')) || 'Workspace Docs';
+    var linkedModulesParam = safeDecodeParam(urlParams.get('modules'));
     var isBoardScoped = Boolean(linkedBoardId);
     var boardSpaceId = isBoardScoped
       ? ('board_' + linkedBoardId.replace(/[^a-zA-Z0-9_-]/g, '_'))
       : null;
+
+    function findExistingBoardSpaceId() {
+      if (!isBoardScoped || !boardSpaceId) return null;
+      if (spaces[boardSpaceId]) return boardSpaceId;
+      var targetLower = linkedBoardId.toLowerCase();
+      var spaceKeyLower = boardSpaceId.toLowerCase();
+      var keys = Object.keys(spaces);
+      for (var i = 0; i < keys.length; i += 1) {
+        var k = keys[i];
+        var sp = spaces[k];
+        if (!sp) continue;
+        if (k.toLowerCase() === spaceKeyLower) return k;
+        if (sp.boardId && String(sp.boardId).trim().toLowerCase() === targetLower) return k;
+      }
+      return boardSpaceId;
+    }
 
     function getVisibleSpaces() {
       if (isBoardScoped && boardSpaceId && spaces[boardSpaceId]) {
@@ -161,6 +190,7 @@
 
     function ensureBoardSpace(titleOverride) {
       if (!isBoardScoped || !boardSpaceId) return false;
+      boardSpaceId = findExistingBoardSpaceId() || boardSpaceId;
       if (titleOverride && String(titleOverride).trim()) {
         linkedBoardTitle = String(titleOverride).trim();
       }
@@ -181,19 +211,27 @@
         spaces[boardSpaceId].boardId = linkedBoardId;
       }
       if (!spaces[boardSpaceId].roots || !spaces[boardSpaceId].roots.length) {
-        var pid = 'bp_' + boardSpaceId + '_home';
-        if (!pages[pid]) {
-          mk(pid, '🌿', linkedBoardTitle, {
-            sp: boardSpaceId,
-            sub: 'Workspace documentation linked to ' + linkedBoardTitle + '.',
-            status: 'Draft',
-            author: ME.n,
-            ago: 0,
-            html: '<h1>' + esc(linkedBoardTitle) + '</h1><p>This Leaf workspace is linked directly to <b>' + esc(linkedBoardTitle) + '</b>. Only pages created in this board appear here. Press <b>/</b> on a new line to insert blocks.</p>'
-          });
+        // Recover any orphaned pages belonging to this board space before creating a stub
+        var existingBoardPages = Object.keys(pages).filter(function (pid) {
+          return pages[pid] && pages[pid].space === boardSpaceId && !pages[pid].parent;
+        });
+        if (existingBoardPages.length) {
+          spaces[boardSpaceId].roots = existingBoardPages;
+        } else {
+          var pid = 'bp_' + boardSpaceId + '_home';
+          if (!pages[pid]) {
+            mk(pid, '🌿', linkedBoardTitle, {
+              sp: boardSpaceId,
+              sub: 'Workspace documentation linked to ' + linkedBoardTitle + '.',
+              status: 'Draft',
+              author: ME.n,
+              ago: 0,
+              html: '<h1>' + esc(linkedBoardTitle) + '</h1><p>This Leaf workspace is linked directly to <b>' + esc(linkedBoardTitle) + '</b>. Only pages created in this board appear here. Press <b>/</b> on a new line to insert blocks.</p>'
+            });
+          }
+          spaces[boardSpaceId].roots = [pid];
+          created = true;
         }
-        spaces[boardSpaceId].roots = [pid];
-        created = true;
       }
       curSpace = boardSpaceId;
       if (!pages[cur] || pages[cur].space !== boardSpaceId) {
@@ -285,9 +323,13 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           if (d && d.board && d.board.title && d.board.title.trim()) {
-            ensureBoardSpace(d.board.title.trim());
-            renderSpace();
-            renderCrumbs();
+            linkedBoardTitle = d.board.title.trim();
+            if (titleElTop) titleElTop.textContent = linkedBoardTitle;
+            if (isHydratedFromConvex && boardSpaceId && spaces[boardSpaceId]) {
+              spaces[boardSpaceId].name = linkedBoardTitle;
+              renderSpace();
+              renderCrumbs();
+            }
           }
         })
         .catch(function () {});
@@ -334,6 +376,22 @@
     var convexSyncTimer = null;
     var localUpdatedAt = 0;
     var isHydratedFromConvex = false;
+    var isApplyingRemote = false;
+    var lastSyncedHash = '';
+
+    function computeSnapshotHash(snap) {
+      try {
+        var str = JSON.stringify({ spaces: snap.spaces || {}, pages: snap.pages || {} });
+        var h = 2166136261;
+        for (var i = 0; i < str.length; i += 1) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return (h >>> 0).toString(36) + ':' + str.length;
+      } catch (e) {
+        return '';
+      }
+    }
 
     function buildWorkspaceSnapshot() {
       return { pages: pages, spaces: spaces, cur: cur, curSpace: curSpace, uid: uid, cid: cid, updatedAt: localUpdatedAt || Date.now() };
@@ -344,8 +402,17 @@
       if (saveEl) saveEl.textContent = text;
     }
 
-    function pushWorkspaceToConvex(keepalive) {
+    function pushWorkspaceToConvex(keepalive, opts) {
+      opts = opts || {};
+      // Critical hydration guard: never overwrite Convex with unhydrated/empty editor state
+      if (!isHydratedFromConvex && !opts.allowInitialSeed) {
+        return Promise.resolve(false);
+      }
       var snapshot = buildWorkspaceSnapshot();
+      var snapHash = computeSnapshotHash(snapshot);
+      if (!opts.force && snapHash && snapHash === lastSyncedHash) {
+        return Promise.resolve(true);
+      }
       if (!navigator.onLine) {
         setSaveIndicator('Offline — queued');
         if (window.QFSyncStatus) {
@@ -365,11 +432,16 @@
       })
         .then(function (r) {
           if (r && r.status === 401) {
-            window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/'));
+            window.location.replace('/login/?next=' + encodeURIComponent(window.location.pathname + window.location.search));
             return false;
           }
           if (!r || !r.ok) {
             throw new Error('HTTP ' + (r ? r.status : 'network'));
+          }
+          lastSyncedHash = snapHash;
+          var key = getStorageKey();
+          if (key) {
+            try { localStorage.setItem(key, JSON.stringify(Object.assign({}, snapshot, { dirty: false }))); } catch (e) {}
           }
           if (!keepalive) {
             setSaveIndicator('Saved');
@@ -391,11 +463,13 @@
     }
 
     function persistStore() {
+      // Do not schedule or write local/remote saves while hydrating from Convex
+      if (!isHydratedFromConvex || isApplyingRemote) return;
       localUpdatedAt = Date.now();
       var snapshot = buildWorkspaceSnapshot();
       var key = getStorageKey();
       if (key) {
-        try { localStorage.setItem(key, JSON.stringify(snapshot)); } catch (e) {}
+        try { localStorage.setItem(key, JSON.stringify(Object.assign({}, snapshot, { dirty: true }))); } catch (e) {}
       }
       setSaveIndicator(navigator.onLine ? 'Saving…' : 'Offline — queued');
       if (window.QFSyncStatus) window.QFSyncStatus.set(navigator.onLine ? 'saving' : 'offline');
@@ -406,7 +480,7 @@
     }
 
     window.addEventListener('beforeunload', function () {
-      if (convexSyncTimer) {
+      if (isHydratedFromConvex && convexSyncTimer) {
         clearTimeout(convexSyncTimer);
         convexSyncTimer = null;
         pushWorkspaceToConvex(true);
@@ -428,70 +502,124 @@
       return true;
     }
 
-    seedBlankWorkspace();
+    function unlockEditorAfterHydration() {
+      isApplyingRemote = false;
+      isHydratedFromConvex = true;
+      ed.contentEditable = 'true';
+      ed.removeAttribute('aria-busy');
+    }
 
     function hydrateFromConvex() {
-      setSaveIndicator('Loading workspace…');
+      isHydratedFromConvex = false;
+      isApplyingRemote = true;
+      ed.contentEditable = 'false';
       ed.setAttribute('aria-busy', 'true');
+      setSaveIndicator('Loading workspace…');
+      var pendingOfflineCache = null;
+
       return authReadyPromise
         .then(function () {
           var key = getStorageKey();
           if (key) {
             try {
               var raw = localStorage.getItem(key);
-              if (raw && applyWorkspaceData(JSON.parse(raw))) {
-                if (isBoardScoped) { ensureBoardSpace(); load(); }
-                else if (view === 'home') showHome(true);
-                else load();
+              if (raw) {
+                var parsedLocal = JSON.parse(raw);
+                if (parsedLocal && parsedLocal.dirty && parsedLocal.pages && parsedLocal.spaces) {
+                  pendingOfflineCache = parsedLocal;
+                }
               }
             } catch (e) {}
           }
-          return fetch('/api/leaf', { credentials: 'same-origin', cache: 'no-store' });
+          // Always bypass Redis cache-aside on initial hydration so production & local stay in sync
+          return fetch('/api/leaf?fresh=1', { credentials: 'same-origin', cache: 'no-store' });
         })
         .then(function (r) {
           if (r && r.status === 401) {
-            window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/'));
+            window.location.replace('/login/?next=' + encodeURIComponent(window.location.pathname + window.location.search));
             return null;
           }
           if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : 'network'));
           return r.json();
         })
         .then(function (d) {
-          isHydratedFromConvex = true;
-          ed.removeAttribute('aria-busy');
           if (!d) return;
           if (!d.workspace) {
-            // Brand-new account in Convex: seed clean starter page (no fake demo data) and persist
-            if (!localUpdatedAt) seedBlankWorkspace();
+            // Convex explicitly returned null: record does not exist yet
+            if (pendingOfflineCache && applyWorkspaceData(pendingOfflineCache)) {
+              // Recover unsynced offline edits
+            } else {
+              seedBlankWorkspace();
+            }
             if (isBoardScoped) ensureBoardSpace();
-            localUpdatedAt = localUpdatedAt || Date.now();
+            localUpdatedAt = Date.now();
             if (view === 'home' && !isBoardScoped) showHome(true);
             else load();
-            pushWorkspaceToConvex(false);
+            unlockEditorAfterHydration();
+            pushWorkspaceToConvex(false, { allowInitialSeed: true, force: true });
             return;
           }
+
           var remoteTs = Number(d.workspace.updatedAt) || 0;
-          if (!localUpdatedAt || remoteTs >= localUpdatedAt) {
-            if (applyWorkspaceData(d.workspace)) {
-              var key = getStorageKey();
-              if (key) {
-                try { localStorage.setItem(key, JSON.stringify(d.workspace)); } catch (e) {}
-              }
-              if (isBoardScoped) {
-                var created = ensureBoardSpace();
-                load();
-                if (created) persistStore();
-              } else if (view === 'home') showHome(true);
-              else load();
+          var hasNewerOfflineEdit = Boolean(
+            pendingOfflineCache &&
+            Number(pendingOfflineCache.updatedAt || 0) > remoteTs
+          );
+
+          if (hasNewerOfflineEdit && applyWorkspaceData(pendingOfflineCache)) {
+            if (isBoardScoped) ensureBoardSpace();
+            if (view === 'home' && !isBoardScoped) showHome(true);
+            else load();
+            unlockEditorAfterHydration();
+            pushWorkspaceToConvex(false, { force: true });
+            return;
+          }
+
+          // Convex is authoritative: apply remote workspace cleanly without triggering auto-save
+          if (applyWorkspaceData(d.workspace)) {
+            lastSyncedHash = computeSnapshotHash(buildWorkspaceSnapshot());
+            var key = getStorageKey();
+            if (key) {
+              try { localStorage.setItem(key, JSON.stringify(Object.assign({}, d.workspace, { dirty: false }))); } catch (e) {}
             }
-            setSaveIndicator('Saved');
-          } else if (localUpdatedAt > remoteTs) {
-            // Local user-scoped cache has newer unsynced edits — push to Convex
-            pushWorkspaceToConvex(false);
+            var createdNewBoardSpace = false;
+            if (isBoardScoped) {
+              createdNewBoardSpace = ensureBoardSpace();
+              load();
+            } else if (view === 'home') {
+              showHome(true);
+            } else {
+              load();
+            }
+            unlockEditorAfterHydration();
+            if (createdNewBoardSpace) {
+              // Persist ONLY when this board genuinely had no space in Convex yet
+              persistStore();
+            } else {
+              setSaveIndicator('Saved');
+            }
+          } else {
+            seedBlankWorkspace();
+            if (isBoardScoped) ensureBoardSpace();
+            load();
+            unlockEditorAfterHydration();
           }
         })
         .catch(function () {
-          ed.removeAttribute('aria-busy');
+          // Offline / network fallback: hydrate from user-scoped localStorage if available
+          var key = getStorageKey();
+          var restored = false;
+          if (key) {
+            try {
+              var raw = localStorage.getItem(key);
+              if (raw && applyWorkspaceData(JSON.parse(raw))) restored = true;
+            } catch (e) {}
+          }
+          if (!restored) seedBlankWorkspace();
+          if (isBoardScoped) ensureBoardSpace();
+          if (view === 'home' && !isBoardScoped) showHome(true);
+          else load();
+          unlockEditorAfterHydration();
           setSaveIndicator('Offline mode');
           toast('Could not reach Convex — working from local cache.');
         });
@@ -1691,7 +1819,10 @@
       return c.innerHTML;
     }
     function touch() {
-      var p = pages[cur]; p.updated = new Date(); p.dirty = true;
+      if (!isHydratedFromConvex || isApplyingRemote) return;
+      var p = pages[cur];
+      if (!p) return;
+      p.updated = new Date(); p.dirty = true;
       var saveEl = $('#lf-saveState');
       if (saveEl) saveEl.textContent = 'Saving...';
       clearTimeout(saveT);
@@ -2400,14 +2531,10 @@
     });
 
     if (isBoardScoped) {
-      var createdBoardSpace = ensureBoardSpace();
       initBoardTopnavSwitcher();
-      load();
-      if (createdBoardSpace) persistStore();
-    } else {
-      showHome(true);
     }
     icons();
+    // Wait for Convex hydration before mounting/seeding any board space or enabling auto-save
     hydrateFromConvex();
   }
 
