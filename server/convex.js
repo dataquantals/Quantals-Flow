@@ -176,6 +176,7 @@ export function syncUserToConvex(user, passwordHash) {
   if (passwordHash) payload.passwordHash = passwordHash;
   if (user.avatar_url !== undefined) payload.avatarUrl = String(user.avatar_url || '');
   if (user.avatar_storage_id !== undefined) payload.avatarStorageId = String(user.avatar_storage_id || '');
+  if (Number(user.onboarding_completed_at) > 0) payload.onboardingCompletedAt = Number(user.onboarding_completed_at);
 
   return convexMutation('users:upsertUser', payload).catch((err) => {
     console.warn('[convex] user sync failed:', err.message);

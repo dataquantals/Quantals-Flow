@@ -273,5 +273,35 @@
       });
   });
 
+  function dismissAndGoToDashboard(targetHref) {
+    var dest = targetHref || '/dashboard/';
+    var done = false;
+    function go() {
+      if (done) return;
+      done = true;
+      window.location.assign(dest);
+    }
+    var timer = setTimeout(go, 1200);
+    fetch('/api/auth/onboarding-complete', {
+      method: 'POST',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skipped: true })
+    })
+      .catch(function () {})
+      .finally(function () {
+        clearTimeout(timer);
+        go();
+      });
+  }
+
+  document.querySelectorAll('#ob-skip, .ob-top a[href="/dashboard/"]').forEach(function (link) {
+    link.addEventListener('click', function (e) {
+      e.preventDefault();
+      dismissAndGoToDashboard(link.getAttribute('href'));
+    });
+  });
+
   render();
 })();

@@ -27,7 +27,8 @@ import {
   regenerateSession,
   regenerateSessionAsync,
   publicUser,
-  findOrCreateClerkUser
+  findOrCreateClerkUser,
+  markUserOnboardingComplete
 } from './auth.js';
 import {
   listBoards,
@@ -294,13 +295,18 @@ export function createApi(limiter) {
 
       // Automatically accept any pending workspace/board invitations for this email.
       acceptPendingInvitationsForUser(user);
+      acceptPendingOrgInvitationsForUser(user);
 
       const token = await createSessionAsync(user.id, user);
       loginLimiter.reset(`login:${ip}`);
 
       const wsRole = getEffectiveWorkspaceRole(user);
-      const userPayload = { ...publicUser(user), workspaceRole: wsRole, workspaceRoleLabel: capabilitiesForRole(wsRole).label };
-      return sendJson(res, 201, { user: userPayload, token, authProvider: 'convex' }, {
+      const orgCtx = getActiveOrgContext(user.id);
+      const needsOnboarding = Number(user.onboarding_completed_at) > 0
+        ? false
+        : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
+      const userPayload = { ...publicUser(user), workspaceRole: wsRole, workspaceRoleLabel: capabilitiesForRole(wsRole).label, needsOnboarding };
+      return sendJson(res, 201, { user: userPayload, token, authProvider: 'convex', needsOnboarding }, {
         'Set-Cookie': buildSessionCookie(token)
       });
     },
@@ -409,6 +415,11 @@ export function createApi(limiter) {
       loginLimiter.reset(`login:${ip}`);
 
       const wsRole = getEffectiveWorkspaceRole(user);
+      acceptPendingOrgInvitationsForUser(user);
+      const orgCtx = getActiveOrgContext(user.id);
+      const needsOnboarding = Number(user.onboarding_completed_at) > 0
+        ? false
+        : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
       recordActivity({
         req,
         actor: user,
@@ -417,8 +428,8 @@ export function createApi(limiter) {
         target: { name: 'Workspace Session', link: '/dashboard/', id: String(user.id) },
         extra: { role: wsRole }
       });
-      const userPayload = { ...publicUser(user), workspaceRole: wsRole, workspaceRoleLabel: capabilitiesForRole(wsRole).label };
-      return sendJson(res, 200, { user: userPayload, token, authProvider: 'convex' }, {
+      const userPayload = { ...publicUser(user), workspaceRole: wsRole, workspaceRoleLabel: capabilitiesForRole(wsRole).label, needsOnboarding };
+      return sendJson(res, 200, { user: userPayload, token, authProvider: 'convex', needsOnboarding }, {
         'Set-Cookie': buildSessionCookie(token)
       });
     },
@@ -449,6 +460,9 @@ export function createApi(limiter) {
       const wsRole = getEffectiveWorkspaceRole(user);
       const caps = capabilitiesForRole(wsRole);
       const orgCtx = getActiveOrgContext(user.id);
+      const needsOnboarding = Number(user.onboarding_completed_at) > 0
+        ? false
+        : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
       return sendJson(res, 200, {
         user: {
           ...publicUser(user),
@@ -459,9 +473,21 @@ export function createApi(limiter) {
           organizations: orgCtx.organizations,
           orgRole: orgCtx.permissions ? orgCtx.permissions.role : null,
           orgPermissions: orgCtx.permissions,
-          needsOnboarding: orgCtx.needsOnboarding
+          needsOnboarding
         },
         authProvider: 'convex'
+      });
+    },
+
+    /** POST /api/auth/onboarding-complete — Mark first-time onboarding completed or skipped */
+    async completeOnboarding(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const updated = await markUserOnboardingComplete(user.id);
+      return sendJson(res, 200, {
+        ok: true,
+        needsOnboarding: false,
+        onboardingCompletedAt: updated ? Number(updated.onboarding_completed_at) : Date.now()
       });
     },
 
@@ -737,6 +763,9 @@ export function createApi(limiter) {
       }
       acceptPendingOrgInvitationsForUser(user);
       const orgCtx = getActiveOrgContext(user.id);
+      const needsOnboarding = Number(user.onboarding_completed_at) > 0
+        ? false
+        : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
       const token = await createSessionAsync(user.id, user);
       loginLimiter.reset(`login:${ip}`);
       recordActivity({
@@ -748,11 +777,11 @@ export function createApi(limiter) {
       });
 
       return sendJson(res, 200, {
-        user: { ...publicUser(user), activeOrg: orgCtx.activeOrg, needsOnboarding: orgCtx.needsOnboarding },
+        user: { ...publicUser(user), activeOrg: orgCtx.activeOrg, needsOnboarding },
         token,
         provider: 'clerk',
         authProvider: 'convex',
-        needsOnboarding: orgCtx.needsOnboarding
+        needsOnboarding
       }, {
         'Set-Cookie': buildSessionCookie(token)
       });
@@ -2609,6 +2638,7 @@ export function createApi(limiter) {
           plan: body.plan || 'free',
           invites: body.invites || []
         });
+        await markUserOnboardingComplete(user.id);
         recordActivity({
           req,
           actor: user,

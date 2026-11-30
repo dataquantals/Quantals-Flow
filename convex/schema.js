@@ -44,6 +44,7 @@ export default defineSchema({
     externalId: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
     avatarStorageId: v.optional(v.string()),
+    onboardingCompletedAt: v.optional(v.number()),
     createdAt: v.number()
   })
     .index('by_email', ['email'])

@@ -5,6 +5,8 @@ import { config } from './config.js';
 import { purgeExpiredSessions } from './db.js';
 import { getSessionUser, getSessionUserWithConvexFallback, extractSessionToken } from './auth.js';
 import { createApi } from './routes.js';
+import { DASHBOARD_CHILD_MODULES } from '../shared/routes.manifest.js';
+import { isProtectedRoute, matchWorkspaceRoute } from '../shared/route-matcher.js';
 import {
   sendJson,
   sendFile,
@@ -22,27 +24,11 @@ const notFoundPage = path.join(config.root, '404', 'index.html');
 const appShellPage = path.join(config.root, 'app', 'index.html');
 const dashboardShellPage = path.join(config.root, 'dashboard', 'index.html');
 
-// Hierarchical SPA sub-route patterns:
-// 1) /app/<boardSlug>/<boardCode>[/<template>] or /app/<boardId>[/<template>]
-const APP_NESTED_ROUTE_RE = /^\/app\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+){0,2}\/?$/;
-// 2) /dashboard/starred, /dashboard/recent, /dashboard/files, /dashboard/team, /dashboard/space/<spaceSlug>
-const DASHBOARD_NESTED_ROUTE_RE = /^\/dashboard\/(?:starred|recent|files|team|space\/[a-zA-Z0-9_-]+)\/?$/;
-// 3) Dedicated child workspace pages mounted hierarchically under /dashboard/<child>/
-const DASHBOARD_CHILD_PAGES = {
-  notepad: path.join(config.root, 'notepad', 'index.html'),
-  quotation: path.join(config.root, 'quotation', 'index.html'),
-  invoice: path.join(config.root, 'invoice', 'index.html'),
-  receipt: path.join(config.root, 'receipt', 'index.html'),
-  knowledge: path.join(config.root, 'knowledge', 'index.html'),
-  documents: path.join(config.root, 'documents', 'index.html'),
-  os: path.join(config.root, 'documents', 'index.html'),
-  leaf: path.join(config.root, 'leaf', 'index.html'),
-  crm: path.join(config.root, 'crm', 'index.html'),
-  activity: path.join(config.root, 'activity', 'index.html'),
-  people: path.join(config.root, 'people', 'index.html'),
-  memory: path.join(config.root, 'memory', 'index.html'),
-  templates: path.join(config.root, 'resources', 'templates', 'index.html')
-};
+// Dedicated child workspace pages mounted hierarchically under /dashboard/<child>/
+// Derived directly from shared/routes.manifest.js so server, build, and client stay in sync.
+const DASHBOARD_CHILD_PAGES = Object.fromEntries(
+  DASHBOARD_CHILD_MODULES.map((m) => [m.childKey, path.join(config.root, ...m.sourceFile.split('/'))])
+);
 
 // Sweep expired sessions hourly so the table does not grow without bound.
 if (!process.env.VERCEL) {
@@ -144,6 +130,7 @@ export async function handleApi(req, res) {
   if (pathname === '/api/auth/logout' && req.method === 'POST') return api.logout(req, res);
   if (pathname === '/api/auth/me' && req.method === 'GET') return api.me(req, res);
   if (pathname === '/api/auth/me' && req.method === 'PATCH') return api.updateMe(req, res);
+  if (pathname === '/api/auth/onboarding-complete' && req.method === 'POST') return api.completeOnboarding(req, res);
   if (pathname === '/api/profile/avatar' && req.method === 'POST') return api.uploadAvatar(req, res);
   if (pathname === '/api/profile/avatar' && req.method === 'DELETE') return api.removeAvatar(req, res);
   if (pathname === '/api/profile/avatar-upload-url' && req.method === 'POST') return api.avatarUploadUrl(req, res);
@@ -309,19 +296,13 @@ export async function handleApi(req, res) {
   return sendJson(res, 404, { error: 'Not found.' });
 }
 
-// Signed-in-only routes. The dashboard shell renders nothing without a
-// session, so gate it here rather than letting the page flash and bounce.
-const protectedRoutes = ['/dashboard', '/profile', '/files', '/quotation', '/invoice', '/receipt', '/notepad', '/knowledge', '/documents', '/os', '/leaf', '/crm', '/activity', '/people', '/memory', '/onboarding'];
-
-function isProtected(pathname) {
-  return protectedRoutes.some((r) => pathname === r || pathname.startsWith(r + '/'));
-}
-
+// Signed-in-only routes are declared in shared/routes.manifest.js.
 const server = http.createServer(async (req, res) => {
-  const { pathname: rawPathname } = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const rawPathname = reqUrl.pathname;
   // Pages normalise to a trailing slash (/pricing/), but the API router matches
   // exact paths. Vercel's trailingSlash setting and hand-typed URLs both deliver
-  // /api/auth/me/ â€” strip it so that becomes a 401/200 instead of a 404.
+  // /api/auth/me/ — strip it so that becomes a 401/200 instead of a 404.
   const pathname = (rawPathname === '/api' || rawPathname.startsWith('/api/')) ? rawPathname.replace(/\/+$/, '') : rawPathname;
 
   for (const [key, value] of Object.entries(securityHeaders())) res.setHeader(key, value);
@@ -337,12 +318,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- Signed-in-only navigation ----------
-    // A 302 keeps the URL honest (deep link survives the round trip via
-    // ?next=) and spares unauthenticated visitors the shell-then-bounce flash.
-    if (isProtected(pathname)) {
+    // A 302 keeps the URL honest (deep link + query params survive the round trip
+    // via ?next=) and spares unauthenticated visitors the shell-then-bounce flash.
+    if (isProtectedRoute(pathname)) {
       const user = await getSessionUserWithConvexFallback(extractSessionToken(req));
       if (!user) {
-        const next = pathname.endsWith('/') ? pathname : pathname + '/';
+        const nextPath = pathname.endsWith('/') ? pathname : pathname + '/';
+        const next = nextPath + (reqUrl.search || '');
         res.writeHead(302, {
           Location: `/login/?next=${encodeURIComponent(next)}`,
           'Cache-Control': 'no-store'
@@ -370,6 +352,7 @@ const server = http.createServer(async (req, res) => {
       config.dataDir,
       path.join(config.root, 'server'),
       path.join(config.root, 'src'),
+      path.join(config.root, 'shared'),
       path.join(config.root, 'convex'),
       path.join(config.root, '.clerk')
     ];
@@ -378,26 +361,29 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-      // Hierarchical nested routes for /app/... and /dashboard/...
+      // Manifest-driven hierarchical & dynamic routes for /app/... and /dashboard/...
       const isNavigation = !path.extname(pathname);
-      if (isNavigation && APP_NESTED_ROUTE_RE.test(pathname) && fs.existsSync(appShellPage)) {
-        return sendFile(res, appShellPage);
-      }
-      // Dedicated child modules under /dashboard/<module>/
-      const dashChildMatch = isNavigation && pathname.match(/^\/dashboard\/(notepad|quotation|invoice|receipt|knowledge|documents|os|leaf|crm|activity|people|memory|templates)(\/)?$/);
-      if (dashChildMatch) {
-        const childKey = dashChildMatch[1];
-        const childFile = DASHBOARD_CHILD_PAGES[childKey];
-        if (childFile && fs.existsSync(childFile)) {
-          if (!dashChildMatch[2]) {
-            res.writeHead(301, { Location: `/dashboard/${childKey}/` });
-            return res.end();
+      if (isNavigation) {
+        const matched = matchWorkspaceRoute(pathname, { resolveAliases: false });
+        if (matched && matched.matched) {
+          const { route } = matched;
+          if (route.shell === 'app' && fs.existsSync(appShellPage)) {
+            return sendFile(res, appShellPage);
           }
-          return sendFile(res, childFile);
+          if (route.childKey) {
+            const childFile = DASHBOARD_CHILD_PAGES[route.childKey];
+            if (childFile && fs.existsSync(childFile)) {
+              if (!pathname.endsWith('/')) {
+                res.writeHead(301, { Location: `/dashboard/${route.childKey}/` + (reqUrl.search || '') });
+                return res.end();
+              }
+              return sendFile(res, childFile);
+            }
+          }
+          if (route.shell === 'dashboard' && fs.existsSync(dashboardShellPage)) {
+            return sendFile(res, dashboardShellPage);
+          }
         }
-      }
-      if (isNavigation && DASHBOARD_NESTED_ROUTE_RE.test(pathname) && fs.existsSync(dashboardShellPage)) {
-        return sendFile(res, dashboardShellPage);
       }
 
       // Unknown route: for navigations serve the branded 404 page with a real
@@ -423,7 +409,7 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
 
-    return sendFile(res, target);
+    return sendFile(res, target, req);
   } catch (err) {
     console.error('[error]', req.method, pathname, '-', err.message);
     if (!res.headersSent) sendJson(res, err.status || 500, { error: 'Internal server error.' });

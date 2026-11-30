@@ -30,7 +30,8 @@ export const upsertUser = mutation({
     clerkId: v.optional(v.string()),
     externalId: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
-    avatarStorageId: v.optional(v.string())
+    avatarStorageId: v.optional(v.string()),
+    onboardingCompletedAt: v.optional(v.number())
   },
   handler: async (ctx, args) => {
     assertServer(args.secret);
@@ -54,6 +55,7 @@ export const upsertUser = mutation({
         externalId: args.externalId,
         avatarUrl: args.avatarUrl,
         avatarStorageId: args.avatarStorageId,
+        onboardingCompletedAt: args.onboardingCompletedAt,
         createdAt: now
       });
       return await ctx.db.get(id);
@@ -69,7 +71,11 @@ export const upsertUser = mutation({
       clerkId: args.clerkId !== undefined ? args.clerkId : existing.clerkId,
       externalId: args.externalId !== undefined ? args.externalId : existing.externalId,
       avatarUrl: args.avatarUrl !== undefined ? args.avatarUrl : existing.avatarUrl,
-      avatarStorageId: args.avatarStorageId !== undefined ? args.avatarStorageId : existing.avatarStorageId
+      avatarStorageId: args.avatarStorageId !== undefined ? args.avatarStorageId : existing.avatarStorageId,
+      onboardingCompletedAt:
+        args.onboardingCompletedAt && args.onboardingCompletedAt > 0
+          ? args.onboardingCompletedAt
+          : existing.onboardingCompletedAt
     });
     return await ctx.db.get(existing._id);
   }

@@ -118,7 +118,7 @@
         if (nextUserId) localStorage.setItem('quantalflow_current_user_id', nextUserId);
       } catch (e) {}
       if (window.SaveState) window.SaveState.clear(form);
-      window.location.assign(nextTarget);
+      window.location.assign(data && data.needsOnboarding ? '/onboarding/' : nextTarget);
     } catch (err) {
       setBusy(false);
       setMsg('We could not reach the server. Please try again.', 'error');

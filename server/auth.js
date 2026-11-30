@@ -129,8 +129,27 @@ export function findUserByEmail(email) {
 
 export function findUserById(id) {
   return db
-    .prepare('SELECT id, email, name, role, title, company, bio, avatar_url, avatar_storage_id, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, name, role, title, company, bio, avatar_url, avatar_storage_id, onboarding_completed_at, created_at FROM users WHERE id = ?')
     .get(id);
+}
+
+/**
+ * Mark onboarding as completed/dismissed for a user (persisted in SQLite + Convex).
+ */
+export async function markUserOnboardingComplete(userId, timestamp = Date.now()) {
+  const existing = findUserById(userId);
+  if (!existing) return null;
+  const completedAt = Number(existing.onboarding_completed_at) > 0
+    ? Number(existing.onboarding_completed_at)
+    : Number(timestamp || Date.now());
+  if (!existing.onboarding_completed_at) {
+    db.prepare('UPDATE users SET onboarding_completed_at = ? WHERE id = ?').run(completedAt, existing.id);
+  }
+  const updated = findUserById(existing.id);
+  if (updated && !config.isTest) {
+    await syncUserToConvex(updated);
+  }
+  return updated;
 }
 
 /**
@@ -146,11 +165,15 @@ export function upsertLocalUserFromConvex(remoteUser, fallbackPasswordHash) {
     existingByEmail?.password_hash ||
     fallbackPasswordHash ||
     'scrypt$16384$8$1$AAAA$AAAA';
+  const onboardingCompletedAt = Math.max(
+    Number(remoteUser.onboardingCompletedAt || remoteUser.onboarding_completed_at || 0),
+    Number(existingByEmail?.onboarding_completed_at || 0)
+  );
 
   if (existingByEmail) {
     db.prepare(`
       UPDATE users
-      SET name = ?, role = ?, title = ?, company = ?, bio = ?, avatar_url = ?, avatar_storage_id = ?, password_hash = ?
+      SET name = ?, role = ?, title = ?, company = ?, bio = ?, avatar_url = ?, avatar_storage_id = ?, onboarding_completed_at = ?, password_hash = ?
       WHERE id = ?
     `).run(
       remoteUser.name || existingByEmail.name || normalizedEmail.split('@')[0],
@@ -160,6 +183,7 @@ export function upsertLocalUserFromConvex(remoteUser, fallbackPasswordHash) {
       remoteUser.bio ?? existingByEmail.bio ?? '',
       remoteUser.avatarUrl ?? remoteUser.avatar_url ?? existingByEmail.avatar_url ?? '',
       remoteUser.avatarStorageId ?? remoteUser.avatar_storage_id ?? existingByEmail.avatar_storage_id ?? '',
+      onboardingCompletedAt,
       passwordHash,
       existingByEmail.id
     );
@@ -171,8 +195,8 @@ export function upsertLocalUserFromConvex(remoteUser, fallbackPasswordHash) {
       const idTaken = findUserById(preferredId);
       if (!idTaken) {
         db.prepare(`
-          INSERT INTO users (id, email, name, role, title, company, bio, avatar_url, avatar_storage_id, password_hash, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO users (id, email, name, role, title, company, bio, avatar_url, avatar_storage_id, onboarding_completed_at, password_hash, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           preferredId,
           normalizedEmail,
@@ -183,6 +207,7 @@ export function upsertLocalUserFromConvex(remoteUser, fallbackPasswordHash) {
           remoteUser.bio || '',
           remoteUser.avatarUrl || remoteUser.avatar_url || '',
           remoteUser.avatarStorageId || remoteUser.avatar_storage_id || '',
+          onboardingCompletedAt,
           passwordHash,
           remoteUser.createdAt || Date.now()
         );
@@ -191,8 +216,8 @@ export function upsertLocalUserFromConvex(remoteUser, fallbackPasswordHash) {
     }
 
     const info = db.prepare(`
-      INSERT INTO users (email, name, role, title, company, bio, avatar_url, avatar_storage_id, password_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (email, name, role, title, company, bio, avatar_url, avatar_storage_id, onboarding_completed_at, password_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       normalizedEmail,
       remoteUser.name || normalizedEmail.split('@')[0] || 'QuantalFlow User',
@@ -202,6 +227,7 @@ export function upsertLocalUserFromConvex(remoteUser, fallbackPasswordHash) {
       remoteUser.bio || '',
       remoteUser.avatarUrl || remoteUser.avatar_url || '',
       remoteUser.avatarStorageId || remoteUser.avatar_storage_id || '',
+      onboardingCompletedAt,
       passwordHash,
       remoteUser.createdAt || Date.now()
     );
@@ -363,7 +389,7 @@ export function getSessionUser(token) {
   const now = Date.now();
   const row = db
     .prepare(
-      `SELECT s.expires_at, s.last_activity, u.id, u.email, u.name, u.role, u.title, u.company, u.bio, u.avatar_url, u.avatar_storage_id, u.created_at
+      `SELECT s.expires_at, s.last_activity, u.id, u.email, u.name, u.role, u.title, u.company, u.bio, u.avatar_url, u.avatar_storage_id, u.onboarding_completed_at, u.created_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
         WHERE s.id = ?`
@@ -397,6 +423,7 @@ export function getSessionUser(token) {
       bio: row.bio || '',
       avatar_url: row.avatar_url || '',
       avatar_storage_id: row.avatar_storage_id || '',
+      onboarding_completed_at: Number(row.onboarding_completed_at) || 0,
       created_at: row.created_at
     };
   }
@@ -537,6 +564,7 @@ export function publicUser(user) {
     bio: user.bio || '',
     avatar_url: user.avatar_url || '',
     avatar_storage_id: user.avatar_storage_id || '',
+    onboarding_completed_at: Number(user.onboarding_completed_at) || 0,
     created_at: user.created_at
   };
 }

@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DASHBOARD_CHILD_MODULES } from '../shared/routes.manifest.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'public');
@@ -19,7 +20,7 @@ const outDir = path.join(root, 'public');
 /* Top-level entries that are tooling, sources or secrets — never published. */
 const EXCLUDED = new Set([
   '.agents', '.git', '.gitignore', 'api',
-  'convex', 'data', 'node_modules', 'public', 'scripts', 'server', 'shots', 'src',
+  'convex', 'data', 'node_modules', 'public', 'scripts', 'server', 'shared', 'shots', 'src',
   '_verify-pp', 'dashboard-preview-tmp'
 ]);
 
@@ -63,23 +64,16 @@ for (const dir of ASSET_DIRS.concat(routeDirs())) {
   copied.push(`${dir}/`);
 }
 
-/* Materialise hierarchical /dashboard/<child>/ static pages so static hosts
-   (Vercel, Netlify, etc.) serve them directly without rewrite ambiguity. */
-for (const child of ['notepad', 'quotation', 'invoice', 'receipt', 'knowledge', 'documents', 'leaf', 'crm', 'activity', 'people', 'memory']) {
-  const srcHtml = path.join(outDir, child, 'index.html');
+/* Materialise hierarchical /dashboard/<child>/ static pages from the shared
+   route manifest so static hosts (Vercel, Netlify, etc.) serve them directly. */
+for (const mod of DASHBOARD_CHILD_MODULES) {
+  const srcHtml = path.join(outDir, ...mod.sourceFile.split('/'));
   if (fs.existsSync(srcHtml)) {
-    const destDir = path.join(outDir, 'dashboard', child);
+    const destDir = path.join(outDir, 'dashboard', mod.childKey);
     fs.mkdirSync(destDir, { recursive: true });
     fs.copyFileSync(srcHtml, path.join(destDir, 'index.html'));
-    copied.push(`dashboard/${child}/index.html`);
+    copied.push(`dashboard/${mod.childKey}/index.html`);
   }
-}
-const tplSrcHtml = path.join(outDir, 'resources', 'templates', 'index.html');
-if (fs.existsSync(tplSrcHtml)) {
-  const tplDestDir = path.join(outDir, 'dashboard', 'templates');
-  fs.mkdirSync(tplDestDir, { recursive: true });
-  fs.copyFileSync(tplSrcHtml, path.join(tplDestDir, 'index.html'));
-  copied.push('dashboard/templates/index.html');
 }
 
 /* Vercel serves `404.html` for unmatched paths. */

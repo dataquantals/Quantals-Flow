@@ -10,20 +10,34 @@
 (function () {
   'use strict';
 
+  var PARAM_VALIDATORS = {
+    id: /^[a-zA-Z0-9_-]{1,64}$/,
+    slug: /^[a-zA-Z0-9_-]{1,64}$/,
+    code: /^[a-zA-Z0-9_-]{1,64}$/
+  };
+
+  // Kept in sync with shared/routes.manifest.js (verified by server/tests/routing.test.js)
   var ROUTE_TABLE = [
-    { path: '/dashboard/',           key: 'boards',    shell: 'dashboard', filter: 'all' },
-    { path: '/dashboard/starred/',   key: 'starred',   shell: 'dashboard', filter: 'starred' },
-    { path: '/dashboard/files/',     key: 'files',     shell: 'dashboard', filter: 'files' },
-    { path: '/dashboard/team/',      key: 'team',      shell: 'dashboard', filter: 'team' },
-    { path: '/dashboard/notepad/',   key: 'notepad',   shell: 'notepad',   markerId: 'admin-view-notes' },
-    { path: '/dashboard/knowledge/', key: 'knowledge', shell: 'knowledge', markerId: 'km-app' },
-    { path: '/dashboard/documents/', key: 'documents', shell: 'documents', markerId: 'docgen-app' },
-    { path: '/dashboard/leaf/',      key: 'leaf',      shell: 'leaf',      markerId: 'leaf-app' },
-    { path: '/dashboard/crm/',       key: 'crm',       shell: 'crm',       markerId: 'crm-app' },
-    { path: '/dashboard/quotation/', key: 'quotation', shell: 'quotation', markerId: 'sheet' },
-    { path: '/dashboard/invoice/',   key: 'invoice',   shell: 'invoice',   markerId: 'sheet' },
-    { path: '/dashboard/receipt/',   key: 'receipt',   shell: 'receipt',   markerId: 'sheet' },
-    { path: '/resources/templates/', key: 'templates', shell: 'templates', markerId: 'tpl-gallery-app' }
+    { id: 'dashboard.home',          path: '/dashboard/',                  shell: 'dashboard', filter: 'all' },
+    { id: 'dashboard.starred',       path: '/dashboard/starred/',          shell: 'dashboard', filter: 'starred' },
+    { id: 'dashboard.recent',        path: '/dashboard/recent/',           shell: 'dashboard', filter: 'recent' },
+    { id: 'dashboard.files',         path: '/dashboard/files/',            shell: 'dashboard', filter: 'files' },
+    { id: 'dashboard.team',          path: '/dashboard/team/',             shell: 'dashboard', filter: 'team' },
+    { id: 'dashboard.space',         path: '/dashboard/space/:spaceSlug/', shell: 'dashboard', filter: 'space',   params: { spaceSlug: 'slug' } },
+    { id: 'dashboard.projects',      path: '/dashboard/projects/',         shell: 'dashboard', filter: 'all' },
+    { id: 'dashboard.projectDetail', path: '/dashboard/projects/:projectId/', shell: 'dashboard', filter: 'project', params: { projectId: 'id' } },
+    { id: 'dashboard.notepad',       path: '/dashboard/notepad/',          shell: 'notepad',   markerId: 'admin-view-notes' },
+    { id: 'dashboard.knowledge',     path: '/dashboard/knowledge/',        shell: 'knowledge', markerId: 'km-app' },
+    { id: 'dashboard.documents',     path: '/dashboard/documents/',        shell: 'documents', markerId: 'docgen-app' },
+    { id: 'dashboard.leaf',          path: '/dashboard/leaf/',             shell: 'leaf',      markerId: 'leaf-app' },
+    { id: 'dashboard.crm',           path: '/dashboard/crm/',              shell: 'crm',       markerId: 'crm-app' },
+    { id: 'dashboard.quotation',     path: '/dashboard/quotation/',        shell: 'quotation', markerId: 'sheet' },
+    { id: 'dashboard.invoice',       path: '/dashboard/invoice/',          shell: 'invoice',   markerId: 'sheet' },
+    { id: 'dashboard.receipt',       path: '/dashboard/receipt/',          shell: 'receipt',   markerId: 'sheet' },
+    { id: 'dashboard.activity',      path: '/dashboard/activity/',         shell: 'activity',  markerId: '' },
+    { id: 'dashboard.people',        path: '/dashboard/people/',           shell: 'people',    markerId: 'ppl-content' },
+    { id: 'dashboard.memory',        path: '/dashboard/memory/',           shell: 'memory',    markerId: 'mem-content' },
+    { id: 'resources.templates',     path: '/resources/templates/',        shell: 'templates', markerId: 'tpl-gallery-app' }
   ];
 
   var LEGACY_ALIASES = {
@@ -37,6 +51,9 @@
     '/quotation/': '/dashboard/quotation/',
     '/invoice/': '/dashboard/invoice/',
     '/receipt/': '/dashboard/receipt/',
+    '/activity/': '/dashboard/activity/',
+    '/people/': '/dashboard/people/',
+    '/memory/': '/dashboard/memory/',
     '/dashboard/templates/': '/resources/templates/',
     '/templates/': '/resources/templates/'
   };
@@ -47,6 +64,8 @@
     /workspace-router\.js/i,
     /qf-dialog\.js/i,
     /save-state\.js/i,
+    /optimistic-ui\.js/i,
+    /org-switcher\.js/i,
     /mobile-ux\.js/i
   ];
 
@@ -67,24 +86,81 @@
     { match: /\/assets\/js\/templates\.js/i, globalCheck: function () { return typeof window.initTemplatesGallery === 'function'; }, reinit: function () { window.initTemplatesGallery(); } }
   ];
 
+  var MAX_CACHE_ENTRIES = 12;
   var htmlCache = new Map();
   var loadedStyles = new Set();
+  var changeListeners = new Set();
   var navInFlight = 0;
+
+  function compileRoute(entry) {
+    var keys = [];
+    var escaped = entry.path
+      .replace(/[.+*?^${}()|[\]\\]/g, '\\$&')
+      .replace(/:([a-zA-Z0-9_]+)/g, function (_, key) {
+        keys.push(key);
+        return '([^/]+)';
+      });
+    return { entry: entry, regex: new RegExp('^' + escaped + '$'), keys: keys };
+  }
+
+  var COMPILED_ROUTES = ROUTE_TABLE.map(compileRoute);
 
   function normalizePath(rawPath) {
     var p = String(rawPath || '/').split('?')[0].split('#')[0];
+    try { p = decodeURIComponent(p); } catch (e) { return null; }
+    if (p.indexOf('..') !== -1 || p.indexOf('\\') !== -1) return null;
     if (!p.startsWith('/')) p = '/' + p;
     if (!p.endsWith('/')) p += '/';
-    return p;
+    return p.replace(/\/{2,}/g, '/');
+  }
+
+  function matchRoute(pathname) {
+    var norm = normalizePath(pathname);
+    if (!norm) return null;
+    var canonical = LEGACY_ALIASES[norm] || norm;
+    for (var i = 0; i < COMPILED_ROUTES.length; i += 1) {
+      var item = COMPILED_ROUTES[i];
+      var m = canonical.match(item.regex);
+      if (!m) continue;
+      var params = {};
+      var valid = true;
+      for (var k = 0; k < item.keys.length; k += 1) {
+        var key = item.keys[k];
+        var val = m[k + 1];
+        var ruleName = item.entry.params && item.entry.params[key];
+        var validator = ruleName ? PARAM_VALIDATORS[ruleName] : null;
+        if (validator && !validator.test(val)) {
+          valid = false;
+          break;
+        }
+        params[key] = val;
+      }
+      if (!valid) return null;
+      return {
+        route: item.entry,
+        params: params,
+        path: canonical
+      };
+    }
+    return null;
   }
 
   function resolveRoute(pathname) {
-    var norm = normalizePath(pathname);
-    var canonical = LEGACY_ALIASES[norm] || norm;
-    for (var i = 0; i < ROUTE_TABLE.length; i += 1) {
-      if (ROUTE_TABLE[i].path === canonical) return ROUTE_TABLE[i];
-    }
-    return null;
+    var m = matchRoute(pathname);
+    if (!m) return null;
+    return Object.assign({}, m.route, { resolvedPath: m.path, params: m.params });
+  }
+
+  function notifyRouteChange(match) {
+    var payload = {
+      route: match ? match.route : null,
+      params: match ? match.params : {},
+      pathname: window.location.pathname,
+      query: new URLSearchParams(window.location.search || '')
+    };
+    changeListeners.forEach(function (fn) {
+      try { fn(payload); } catch (e) {}
+    });
   }
 
   function recordExistingStyles() {
@@ -208,14 +284,22 @@
     }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     var text = await res.text();
+    if (htmlCache.size >= MAX_CACHE_ENTRIES) {
+      var oldest = htmlCache.keys().next().value;
+      if (oldest) htmlCache.delete(oldest);
+    }
     htmlCache.set(path, text);
     return text;
   }
 
   function prefetch(url) {
+    try {
+      if (navigator.connection && navigator.connection.saveData) return;
+    } catch (e) {}
     var route = resolveRoute(url);
-    if (!route || htmlCache.has(route.path)) return;
-    fetchRouteHtml(route.path).catch(function () {});
+    var targetPath = route && (route.resolvedPath || route.path);
+    if (!targetPath || htmlCache.has(targetPath)) return;
+    fetchRouteHtml(targetPath).catch(function () {});
   }
 
   async function navigate(targetUrl, opts) {
@@ -228,10 +312,11 @@
     }
     if (parsed.origin !== window.location.origin) return false;
 
-    var route = resolveRoute(parsed.pathname);
-    if (!route) return false;
+    var match = matchRoute(parsed.pathname);
+    if (!match) return false;
+    var route = Object.assign({}, match.route, { resolvedPath: match.path, params: match.params });
 
-    var targetFull = route.path + (parsed.search || '') + (parsed.hash || '');
+    var targetFull = match.path + (parsed.search || '') + (parsed.hash || '');
     var currentRoute = resolveRoute(window.location.pathname);
 
     // If staying inside the dashboard boards/starred/files shell, delegate to
@@ -245,10 +330,11 @@
       var filterBtn = document.querySelector('.dash-sidebar [data-filter="' + route.filter + '"]');
       if (filterBtn) {
         if (opts.push !== false && window.history && window.history.pushState) {
-          window.history.pushState({ wsRoute: route.path }, '', targetFull);
+          window.history.pushState({ wsRoute: match.path, params: match.params }, '', targetFull);
         }
         filterBtn.click();
         syncSidebarActive(route);
+        notifyRouteChange(match);
         return true;
       }
     }
@@ -272,14 +358,14 @@
     currentMain.style.opacity = '0.6';
 
     try {
-      var html = await fetchRouteHtml(route.path);
+      var html = await fetchRouteHtml(match.path);
       if (!html || token !== navInFlight) return true;
 
       var doc = new DOMParser().parseFromString(html, 'text/html');
       var nextMain = doc.querySelector('main.dash');
       var markerOk = !route.markerId || Boolean(doc.getElementById(route.markerId));
       if (!nextMain || !markerOk) {
-        htmlCache.delete(route.path);
+        htmlCache.delete(match.path);
         window.location.assign(targetFull);
         return true;
       }
@@ -288,7 +374,7 @@
       if (token !== navInFlight) return true;
 
       if (opts.push !== false && window.history && window.history.pushState) {
-        window.history.pushState({ wsRoute: route.path }, '', targetFull);
+        window.history.pushState({ wsRoute: match.path, params: match.params }, '', targetFull);
       }
 
       syncMetadata(doc);
@@ -297,6 +383,7 @@
       window.scrollTo({ top: 0, behavior: 'instant' });
 
       await runRouteScripts(doc);
+      notifyRouteChange(match);
       return true;
     } catch (err) {
       console.warn('[WorkspaceRouter] Falling back to full navigation:', err.message);
@@ -376,12 +463,30 @@
     });
   }
 
-  window.QuantalFlowRouter = {
+  var routerApi = {
     routes: ROUTE_TABLE.slice(),
     navigate: navigate,
     prefetch: prefetch,
-    getCurrentRoute: function () { return resolveRoute(window.location.pathname); }
+    match: matchRoute,
+    getCurrentRoute: function () { return resolveRoute(window.location.pathname); },
+    current: function () {
+      var m = matchRoute(window.location.pathname);
+      return {
+        route: m ? m.route : null,
+        params: m ? m.params : {},
+        pathname: window.location.pathname,
+        query: new URLSearchParams(window.location.search || '')
+      };
+    },
+    onChange: function (fn) {
+      if (typeof fn !== 'function') return function () {};
+      changeListeners.add(fn);
+      return function () { changeListeners.delete(fn); };
+    }
   };
+
+  window.QuantalFlowRouter = routerApi;
+  window.QFRouter = routerApi;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initRouter);

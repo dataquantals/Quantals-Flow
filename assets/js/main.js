@@ -570,9 +570,9 @@
           return;
         }
 
-        showMessage(signupMsg, 'Account created. Taking you to your dashboard…', true);
+        showMessage(signupMsg, 'Account created. Taking you to your workspace…', true);
         if (window.SaveState) window.SaveState.clear(signupForm);
-        window.location.assign('/dashboard/');
+        window.location.assign(data && data.needsOnboarding ? '/onboarding/' : '/dashboard/');
       } catch (err) {
         showMessage(signupMsg, 'We could not reach the server. Please try again.');
         setBusy(signupBtn, false);

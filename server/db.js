@@ -65,6 +65,7 @@ try { db.exec("ALTER TABLE users ADD COLUMN company TEXT DEFAULT ''"); } catch {
 try { db.exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_storage_id TEXT DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE users ADD COLUMN onboarding_completed_at INTEGER DEFAULT 0"); } catch {}
 
 // Seed default users if missing (e.g. serverless cold start)
 (function seedDefaultUsers() {
