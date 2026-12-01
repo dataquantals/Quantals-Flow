@@ -113,19 +113,29 @@ export async function uploadBufferToConvex(buffer, contentType = 'image/png', us
  * Boards
  * ------------------------------------------------------------------ */
 
-export function syncBoardToConvex(board, userId, convexBoardId) {
-  if (!board || !userId || config.isTest) return Promise.resolve(null);
-  return convexMutation('boards:upsert', {
+export async function syncBoardToConvex(board, userId, convexBoardId) {
+  if (!board || !userId || config.isTest) return null;
+  const baseArgs = {
     userId: String(userId),
     boardId: String(convexBoardId || board.id),
     title: board.title || 'New Collaborative Board',
     category: board.category || 'Strategy & Planning',
     starred: Boolean(board.starred),
     stateJson: board.state ? JSON.stringify(board.state) : '{}'
-  }).catch((err) => {
+  };
+  try {
+    const res = await convexMutation('boards:upsert', {
+      ...baseArgs,
+      stateVersion: Number(board.version) || 1,
+      clientUpdatedAt: Number(board.updatedAt) || Date.now()
+    });
+    if (res !== null) return res;
+    // Fallback during rolling deploy if Convex hasn't deployed the new validator yet.
+    return await convexMutation('boards:upsert', baseArgs);
+  } catch (err) {
     console.warn('[convex] board sync failed:', err.message);
     return null;
-  });
+  }
 }
 
 export async function fetchBoardsFromConvex(userId, { query = '', starredOnly = false } = {}) {
@@ -292,7 +302,7 @@ function toEntity(item, index, prefix) {
 }
 
 /** Build the Convex `projectPlanning:save` payload from a plan state object. */
-export function buildProjectPlanPayload(boardId, plan, userId) {
+export function buildProjectPlanPayload(boardId, plan, userId, version) {
   const payload = {
     userId: String(userId),
     boardId: String(boardId),
@@ -305,7 +315,7 @@ export function buildProjectPlanPayload(boardId, plan, userId) {
     status: text(plan.status, 60),
     startDate: text(plan.startDate),
     endDate: text(plan.endDate),
-    stateVersion: Number(plan.stateVersion) || 1,
+    stateVersion: Number(version) || Number(plan.stateVersion) || 1,
     snapshotJson: JSON.stringify(plan)
   };
 
@@ -317,9 +327,9 @@ export function buildProjectPlanPayload(boardId, plan, userId) {
 }
 
 /** Push a plan to Convex. Resolves to the sync result, or null when it failed. */
-export async function syncProjectPlanToConvex(boardId, plan, userId) {
+export async function syncProjectPlanToConvex(boardId, plan, userId, version) {
   if (!boardId || !plan || !userId || config.isTest) return null;
-  return await convexMutation('projectPlanning:save', buildProjectPlanPayload(boardId, plan, userId));
+  return await convexMutation('projectPlanning:save', buildProjectPlanPayload(boardId, plan, userId, version));
 }
 
 /** Read a plan back from Convex (used when a browser has no local copy). */

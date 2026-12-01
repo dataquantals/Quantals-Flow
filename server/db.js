@@ -320,17 +320,22 @@ export async function hydrateUserBoardsFromConvex(userId) {
     const remoteBoards = await fetchBoardsFromConvex(userId);
     if (!Array.isArray(remoteBoards)) return;
     const stmt = db.prepare(`
-      INSERT INTO boards (id, user_id, title, category, starred, state_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO boards (id, user_id, title, category, starred, state_json, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = CASE WHEN excluded.updated_at >= boards.updated_at THEN excluded.title ELSE boards.title END,
         category = CASE WHEN excluded.updated_at >= boards.updated_at THEN excluded.category ELSE boards.category END,
         starred = CASE WHEN excluded.updated_at >= boards.updated_at THEN excluded.starred ELSE boards.starred END,
         state_json = CASE
-          WHEN excluded.state_json != '{}' AND (boards.state_json = '{}' OR excluded.updated_at >= boards.updated_at)
+          WHEN excluded.state_json != '{}' AND (
+            boards.state_json = '{}' OR
+            excluded.version > boards.version OR
+            (excluded.version = boards.version AND excluded.updated_at >= boards.updated_at)
+          )
           THEN excluded.state_json
           ELSE boards.state_json
         END,
+        version = MAX(boards.version, excluded.version),
         updated_at = MAX(boards.updated_at, excluded.updated_at)
       WHERE boards.user_id = excluded.user_id
     `);
@@ -344,6 +349,7 @@ export async function hydrateUserBoardsFromConvex(userId) {
         rb.category || 'Strategy & Planning',
         rb.starred ? 1 : 0,
         rb.state ? JSON.stringify(rb.state) : '{}',
+        Number(rb.stateVersion || rb.version || 1),
         rb.createdAt || Date.now(),
         rb.updatedAt || Date.now()
       );
@@ -363,17 +369,22 @@ export async function hydrateBoardFromConvex(id, userId) {
     }
     if (!rb) return null;
     db.prepare(`
-      INSERT INTO boards (id, user_id, title, category, starred, state_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO boards (id, user_id, title, category, starred, state_json, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = CASE WHEN excluded.updated_at >= boards.updated_at THEN excluded.title ELSE boards.title END,
         category = CASE WHEN excluded.updated_at >= boards.updated_at THEN excluded.category ELSE boards.category END,
         starred = CASE WHEN excluded.updated_at >= boards.updated_at THEN excluded.starred ELSE boards.starred END,
         state_json = CASE
-          WHEN excluded.state_json != '{}' AND (boards.state_json = '{}' OR excluded.updated_at >= boards.updated_at)
+          WHEN excluded.state_json != '{}' AND (
+            boards.state_json = '{}' OR
+            excluded.version > boards.version OR
+            (excluded.version = boards.version AND excluded.updated_at >= boards.updated_at)
+          )
           THEN excluded.state_json
           ELSE boards.state_json
         END,
+        version = MAX(boards.version, excluded.version),
         updated_at = MAX(boards.updated_at, excluded.updated_at)
       WHERE boards.user_id = excluded.user_id
     `).run(
@@ -383,6 +394,7 @@ export async function hydrateBoardFromConvex(id, userId) {
       rb.category || 'Strategy & Planning',
       rb.starred ? 1 : 0,
       rb.state ? JSON.stringify(rb.state) : '{}',
+      Number(rb.stateVersion || rb.version || 1),
       rb.createdAt || Date.now(),
       rb.updatedAt || Date.now()
     );
@@ -808,7 +820,7 @@ export async function saveProjectPlan(boardId, plan, userId, options = {}) {
     }
   }
 
-  const convex = await syncProjectPlanToConvex(internalId, plan, userId);
+  const convex = await syncProjectPlanToConvex(internalId, plan, userId, nextVersion);
   return { savedAt: now, version: nextVersion, bytes: planJson.length, convex };
 }
 

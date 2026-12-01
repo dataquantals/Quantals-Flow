@@ -198,12 +198,6 @@ export const save = mutation({
     const sections = {};
     for (const key of Object.keys(SECTIONS)) sections[key] = args[key] || [];
 
-    const counts = {
-      taskCount: args.tasks !== undefined ? args.tasks.length : (existing ? existing.taskCount : 0),
-      milestoneCount: args.milestones !== undefined ? args.milestones.length : (existing ? existing.milestoneCount : 0),
-      resourceCount: args.resources !== undefined ? args.resources.length : (existing ? existing.resourceCount : 0)
-    };
-
     const existing = await ctx.db
       .query('projectPlans')
       .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
@@ -211,6 +205,36 @@ export const save = mutation({
 
     // A plan that already belongs to someone else can never be overwritten.
     if (existing && !owns(existing, userId)) throw new ConvexError('Forbidden');
+
+    // Reject out-of-order / stale writes so an older, slower save can never
+    // overwrite a newer plan snapshot or prune newly added tasks/phases.
+    const existingVersion = existing ? (existing.stateVersion || 1) : 0;
+    const incomingVersion = args.stateVersion !== undefined ? Number(args.stateVersion) : undefined;
+    if (existing && incomingVersion !== undefined && incomingVersion < existingVersion) {
+      return {
+        boardId: args.boardId,
+        updatedAt: existing.updatedAt,
+        stateVersion: existingVersion,
+        staleRejected: true,
+        counts: {
+          taskCount: existing.taskCount || 0,
+          milestoneCount: existing.milestoneCount || 0,
+          resourceCount: existing.resourceCount || 0
+        },
+        stats: {}
+      };
+    }
+
+    const counts = {
+      taskCount: args.tasks !== undefined ? args.tasks.length : (existing ? existing.taskCount : 0),
+      milestoneCount: args.milestones !== undefined ? args.milestones.length : (existing ? existing.milestoneCount : 0),
+      resourceCount: args.resources !== undefined ? args.resources.length : (existing ? existing.resourceCount : 0)
+    };
+
+    const nextVersion =
+      incomingVersion !== undefined
+        ? Math.max(incomingVersion, existingVersion)
+        : existingVersion + 1;
 
     const planFields = {
       boardId: args.boardId,
@@ -224,7 +248,7 @@ export const save = mutation({
       status: cleanup(args.status),
       startDate: cleanup(args.startDate),
       endDate: cleanup(args.endDate),
-      stateVersion: args.stateVersion || 1,
+      stateVersion: nextVersion,
       snapshotJson: args.snapshotJson,
       ...counts,
       updatedAt: now
@@ -243,6 +267,7 @@ export const save = mutation({
     return {
       boardId: args.boardId,
       updatedAt: now,
+      stateVersion: nextVersion,
       counts,
       stats
     };

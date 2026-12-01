@@ -15,6 +15,8 @@ function present(row) {
     title: row.title,
     category: row.category,
     starred: Boolean(row.starred),
+    version: row.stateVersion || 1,
+    stateVersion: row.stateVersion || 1,
     state,
     hasSavedState: Boolean(row.stateJson && row.stateJson !== '{}'),
     createdAt: row.createdAt,
@@ -70,7 +72,9 @@ export const upsert = mutation({
     title: v.optional(v.string()),
     category: v.optional(v.string()),
     starred: v.optional(v.boolean()),
-    stateJson: v.optional(v.string())
+    stateJson: v.optional(v.string()),
+    stateVersion: v.optional(v.number()),
+    clientUpdatedAt: v.optional(v.number())
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
@@ -90,19 +94,193 @@ export const upsert = mutation({
         title: args.title || 'New Collaborative Board',
         category: args.category || 'Strategy & Planning',
         starred: Boolean(args.starred),
+        stateVersion: args.stateVersion !== undefined ? Number(args.stateVersion) : 1,
         stateJson: args.stateJson || '{}',
         createdAt: now,
         updatedAt: now
       });
     } else {
+      const existingVersion = existing.stateVersion || 1;
+      const incomingVersion = args.stateVersion !== undefined ? Number(args.stateVersion) : undefined;
+
+      // Reject out-of-order / stale full-state overwrites so an older, slower save
+      // can never wipe out newer canvas items or edits.
+      const isStaleVersion =
+        args.stateJson !== undefined &&
+        incomingVersion !== undefined &&
+        incomingVersion < existingVersion;
+      const isStaleTimestamp =
+        args.stateJson !== undefined &&
+        incomingVersion === undefined &&
+        args.clientUpdatedAt !== undefined &&
+        Number(args.clientUpdatedAt) < (existing.updatedAt || 0);
+
+      if (isStaleVersion || isStaleTimestamp) {
+        return { ...present(existing), staleRejected: true };
+      }
+
+      const nextVersion =
+        incomingVersion !== undefined
+          ? Math.max(incomingVersion, existingVersion)
+          : (args.stateJson !== undefined ? existingVersion + 1 : existingVersion);
+
       await ctx.db.patch(existing._id, {
         title: args.title !== undefined ? args.title : existing.title,
         category: args.category !== undefined ? args.category : existing.category,
         starred: args.starred !== undefined ? Boolean(args.starred) : existing.starred,
+        stateVersion: nextVersion,
         stateJson: args.stateJson !== undefined ? args.stateJson : existing.stateJson,
         updatedAt: now
       });
     }
+
+    const updated = await ctx.db
+      .query('boards')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    return present(updated);
+  }
+});
+
+/**
+ * Granular item-level upsert so a single canvas node/sticky/shape/object can be
+ * added or updated without overwriting the entire board array.
+ */
+export const upsertItem = mutation({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    boardId: v.string(),
+    moduleKey: v.optional(v.string()),
+    collection: v.optional(v.string()), // 'items' | 'whiteboardObjects'
+    itemId: v.string(),
+    itemJson: v.string()
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    const now = Date.now();
+    const existing = await ctx.db
+      .query('boards')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    if (!existing) throw new ConvexError('Board not found');
+    if (!owns(existing, userId)) throw new ConvexError('Forbidden');
+
+    let state = {};
+    try {
+      state = existing.stateJson ? JSON.parse(existing.stateJson) : {};
+    } catch {
+      state = {};
+    }
+    let item;
+    try {
+      item = JSON.parse(args.itemJson);
+    } catch {
+      throw new ConvexError('Invalid itemJson');
+    }
+
+    const upsertInto = (arr) => {
+      const list = Array.isArray(arr) ? arr.slice() : [];
+      const idx = list.findIndex((x) => x && String(x.id) === String(args.itemId));
+      if (idx >= 0) list[idx] = item;
+      else list.push(item);
+      return list;
+    };
+
+    if (args.collection === 'whiteboardObjects') {
+      if (!state.modules || typeof state.modules !== 'object') state.modules = {};
+      if (!state.modules.whiteboard || typeof state.modules.whiteboard !== 'object') {
+        state.modules.whiteboard = { version: 2, items: [], connectors: [], paths: [] };
+      }
+      if (!state.modules.whiteboard.whiteboardState || typeof state.modules.whiteboard.whiteboardState !== 'object') {
+        state.modules.whiteboard.whiteboardState = { version: 2, objects: [], links: [], paths: [] };
+      }
+      state.modules.whiteboard.whiteboardState.objects = upsertInto(
+        state.modules.whiteboard.whiteboardState.objects
+      );
+      state.modules.whiteboard.whiteboardState.updatedAt = now;
+    } else if (args.moduleKey) {
+      if (!state.modules || typeof state.modules !== 'object') state.modules = {};
+      if (!state.modules[args.moduleKey] || typeof state.modules[args.moduleKey] !== 'object') {
+        state.modules[args.moduleKey] = { version: 2, items: [], connectors: [], paths: [] };
+      }
+      state.modules[args.moduleKey].items = upsertInto(state.modules[args.moduleKey].items);
+      if (!state.activeModule || state.activeModule === args.moduleKey) {
+        state.items = upsertInto(state.items);
+      }
+    } else {
+      state.items = upsertInto(state.items);
+    }
+
+    const nextVersion = (existing.stateVersion || 1) + 1;
+    await ctx.db.patch(existing._id, {
+      stateJson: JSON.stringify(state),
+      stateVersion: nextVersion,
+      updatedAt: now
+    });
+
+    const updated = await ctx.db
+      .query('boards')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    return present(updated);
+  }
+});
+
+/**
+ * Granular item-level delete so removing one item never clobbers concurrent additions.
+ */
+export const deleteItem = mutation({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    boardId: v.string(),
+    moduleKey: v.optional(v.string()),
+    collection: v.optional(v.string()),
+    itemId: v.string()
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    const now = Date.now();
+    const existing = await ctx.db
+      .query('boards')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    if (!existing) return null;
+    if (!owns(existing, userId)) throw new ConvexError('Forbidden');
+
+    let state = {};
+    try {
+      state = existing.stateJson ? JSON.parse(existing.stateJson) : {};
+    } catch {
+      state = {};
+    }
+
+    const removeFrom = (arr) =>
+      Array.isArray(arr) ? arr.filter((x) => !x || String(x.id) !== String(args.itemId)) : [];
+
+    if (args.collection === 'whiteboardObjects') {
+      if (state.modules?.whiteboard?.whiteboardState) {
+        state.modules.whiteboard.whiteboardState.objects = removeFrom(
+          state.modules.whiteboard.whiteboardState.objects
+        );
+        state.modules.whiteboard.whiteboardState.updatedAt = now;
+      }
+    } else if (args.moduleKey && state.modules?.[args.moduleKey]) {
+      state.modules[args.moduleKey].items = removeFrom(state.modules[args.moduleKey].items);
+      if (!state.activeModule || state.activeModule === args.moduleKey) {
+        state.items = removeFrom(state.items);
+      }
+    } else {
+      state.items = removeFrom(state.items);
+    }
+
+    const nextVersion = (existing.stateVersion || 1) + 1;
+    await ctx.db.patch(existing._id, {
+      stateJson: JSON.stringify(state),
+      stateVersion: nextVersion,
+      updatedAt: now
+    });
 
     const updated = await ctx.db
       .query('boards')

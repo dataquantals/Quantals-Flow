@@ -284,11 +284,16 @@
 
   function persist() {
     if (!state) return;
-    try { localStorage.setItem('quantalflow_wb_v1_' + boardId, JSON.stringify(state)); } catch (_) {}
-    clearTimeout(saveTimer);
+    state.updatedAt = Date.now();
+    state.revision = (Number(state.revision) || 0) + 1;
+    var boardIdAtSchedule = boardId;
+    try { localStorage.setItem('quantalflow_wb_v1_' + boardIdAtSchedule, JSON.stringify(state)); } catch (_) {}
+    if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
+      saveTimer = null;
+      if (boardId !== boardIdAtSchedule || !state) return;
       if (callbacks.onSave) callbacks.onSave(JSON.parse(JSON.stringify(state)));
-    }, 350);
+    }, 300);
   }
 
   /* ---------- Coordinate & Geometry Helpers ---------- */
@@ -3663,27 +3668,51 @@
 
   window.WhiteboardSuite = {
     open: function (id, title, savedState, opts) {
+      // Cancel any pending debounced save and clear undo/redo history from the
+      // previous board so stale timers or Ctrl+Z can never overwrite this board.
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      historyStack = [];
+      redoStack = [];
       boardId = id || 'whiteboard';
       boardTitle = title || 'Visual Strategy Workspace';
       callbacks = opts || {};
       if (callbacks.getCaps) currentCaps = callbacks.getCaps() || currentCaps;
       ensureDom();
       var hydrated = null;
-      if (savedState && Array.isArray(savedState.objects) && (savedState.objects.length > 0 || savedState.isBlank)) {
+      var serverValid = Boolean(
+        savedState && Array.isArray(savedState.objects) && (savedState.objects.length > 0 || savedState.isBlank)
+      );
+      var cachedValid = null;
+      try {
+        var cached = localStorage.getItem('quantalflow_wb_v1_' + boardId);
+        if (cached) {
+          var p = JSON.parse(cached);
+          if (p && Array.isArray(p.objects) && (p.objects.length > 0 || p.isBlank)) cachedValid = p;
+        }
+      } catch (_) {}
+
+      if (serverValid && cachedValid) {
+        // Prefer server state unless localStorage holds a strictly newer timestamped
+        // edit that didn't finish flushing before reload.
+        var serverTs = Number(savedState.updatedAt) || 0;
+        var cachedTs = Number(cachedValid.updatedAt) || 0;
+        hydrated = (serverTs > 0 && cachedTs > serverTs)
+          ? cachedValid
+          : JSON.parse(JSON.stringify(savedState));
+      } else if (serverValid) {
         hydrated = JSON.parse(JSON.stringify(savedState));
-      } else {
-        try {
-          var cached = localStorage.getItem('quantalflow_wb_v1_' + boardId);
-          if (cached) {
-            var p = JSON.parse(cached);
-            if (p && Array.isArray(p.objects) && (p.objects.length > 0 || p.isBlank)) hydrated = p;
-          }
-        } catch (_) {}
+      } else if (cachedValid) {
+        hydrated = cachedValid;
       }
       state = hydrated || createStarterState(boardTitle);
       if (!Array.isArray(state.layers) || !state.layers.length) state.layers = JSON.parse(JSON.stringify(LAYERS));
       if (!Array.isArray(state.paths)) state.paths = [];
       if (!Array.isArray(state.links)) state.links = [];
+      // Keep localStorage aligned with the hydrated snapshot so stale cache cannot linger.
+      try { localStorage.setItem('quantalflow_wb_v1_' + boardId, JSON.stringify(state)); } catch (_) {}
       selectedIds = [];
       selectedLinkId = null;
       openDrawer = null;
@@ -3695,7 +3724,16 @@
       render();
       requestAnimationFrame(fitViewportToContent);
     },
-    close: function () { if (rootEl) rootEl.hidden = true; },
+    close: function () {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        if (state && callbacks.onSave) {
+          callbacks.onSave(JSON.parse(JSON.stringify(state)));
+        }
+      }
+      if (rootEl) rootEl.hidden = true;
+    },
     isOpen: function () { return Boolean(rootEl && !rootEl.hidden); },
     getState: function () { return state ? JSON.parse(JSON.stringify(state)) : null; },
     getActiveTool: function () { return activeTool; },

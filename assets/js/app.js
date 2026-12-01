@@ -3321,12 +3321,6 @@
 
   /* ---------- Undo / Redo History Engine ---------- */
   function serializeBoardState() {
-    // Deep-link view (?module=... different from the board's own module):
-    // report the saved state untouched so this visit cannot rewrite the
-    // board's canvas, modules or activeModule behind the user's back.
-    if (currentActiveModule !== savedActiveModule && loadedStateRef) {
-      return loadedStateRef;
-    }
     var items = [];
     // Include any fullscreen doc currently portaled to document.body alongside world items
     var nodeList = Array.prototype.slice.call(
@@ -3398,10 +3392,11 @@
       });
     }
 
+    var clonedConnectors = JSON.parse(JSON.stringify(connectors));
     var canvasSnapshot = {
       version: 2,
       items: items,
-      connectors: JSON.parse(JSON.stringify(connectors)),
+      connectors: clonedConnectors,
       paths: paths
     };
 
@@ -3414,6 +3409,15 @@
       boardModules[currentActiveModule] = canvasSnapshot;
     }
 
+    // Deep-link view (?module=... different from the board's own savedActiveModule):
+    // preserve the board's primary top-level items & activeModule, while STILL
+    // persisting the user's live edits under boardModules[currentActiveModule]
+    // so newly added items on a deep-linked canvas are never discarded.
+    var isModuleOverride = currentActiveModule !== savedActiveModule && loadedStateRef;
+    var topItems = isModuleOverride && Array.isArray(loadedStateRef.items) ? loadedStateRef.items : items;
+    var topConnectors = isModuleOverride && Array.isArray(loadedStateRef.connectors) ? loadedStateRef.connectors : clonedConnectors;
+    var topPaths = isModuleOverride && Array.isArray(loadedStateRef.paths) ? loadedStateRef.paths : paths;
+
     return {
       version: 2,
       // Persist the board's own module, not the URL view override — a visit
@@ -3423,9 +3427,9 @@
       activeModule: savedActiveModule || DEFAULT_WORKSPACE_MODULE,
       enabledModules: enabledModules.slice(),
       modules: boardModules,
-      items: items,
-      connectors: JSON.parse(JSON.stringify(connectors)),
-      paths: paths
+      items: topItems,
+      connectors: topConnectors,
+      paths: topPaths
     };
   }
 
@@ -3542,38 +3546,121 @@
   var currentBoardRole = 'owner';
   var currentBoardCaps = { canView: true, canComment: true, canEdit: true, canManageMembers: true, canDelete: true };
   var boardDirty = false;
+  var saveInFlight = false;
+  var saveQueued = false;
+  var localEditSeq = 0;
+  var lastSavedEditSeq = 0;
+  var conflictRetryCount = 0;
+  var loadBoardSeq = 0;
+
+  /**
+   * Non-destructively merge remote & local item arrays by `id`.
+   * Local items (including newly added items and active edits) ALWAYS win so a
+   * server 409 conflict can never wipe out items the user just created.
+   */
+  function mergeByIdPreferLocal(serverArr, localArr) {
+    var localList = Array.isArray(localArr) ? localArr : [];
+    var serverList = Array.isArray(serverArr) ? serverArr : [];
+    if (!serverList.length) return localList.slice();
+    if (!localList.length) return serverList.slice();
+    var localById = Object.create(null);
+    localList.forEach(function (item) {
+      if (item && item.id != null) localById[String(item.id)] = item;
+    });
+    var merged = localList.slice();
+    serverList.forEach(function (item) {
+      if (!item || item.id == null) return;
+      if (!localById[String(item.id)]) {
+        merged.push(item);
+      }
+    });
+    return merged;
+  }
+
+  function mergeBoardStatesPreferLocal(serverState, localState) {
+    if (!localState || typeof localState !== 'object') return serverState;
+    if (!serverState || typeof serverState !== 'object') return localState;
+    var mergedModules = Object.assign({}, serverState.modules || {}, localState.modules || {});
+    Object.keys(mergedModules).forEach(function (modKey) {
+      var sMod = serverState.modules && serverState.modules[modKey];
+      var lMod = localState.modules && localState.modules[modKey];
+      if (sMod && lMod) {
+        var nextMod = Object.assign({}, sMod, lMod, {
+          items: mergeByIdPreferLocal(sMod.items, lMod.items),
+          connectors: mergeByIdPreferLocal(sMod.connectors, lMod.connectors),
+          paths: (Array.isArray(lMod.paths) && lMod.paths.length) ? lMod.paths : (sMod.paths || [])
+        });
+        if (sMod.whiteboardState && lMod.whiteboardState) {
+          nextMod.whiteboardState = Object.assign({}, sMod.whiteboardState, lMod.whiteboardState, {
+            objects: mergeByIdPreferLocal(sMod.whiteboardState.objects, lMod.whiteboardState.objects),
+            links: mergeByIdPreferLocal(sMod.whiteboardState.links, lMod.whiteboardState.links),
+            paths: (Array.isArray(lMod.whiteboardState.paths) && lMod.whiteboardState.paths.length)
+              ? lMod.whiteboardState.paths
+              : (sMod.whiteboardState.paths || [])
+          });
+        }
+        mergedModules[modKey] = nextMod;
+      }
+    });
+    return Object.assign({}, serverState, localState, {
+      modules: mergedModules,
+      items: mergeByIdPreferLocal(serverState.items, localState.items),
+      connectors: mergeByIdPreferLocal(serverState.connectors, localState.connectors),
+      paths: (Array.isArray(localState.paths) && localState.paths.length) ? localState.paths : (serverState.paths || [])
+    });
+  }
 
   function scheduleSave() {
+    if (isHydratingBoard) return;
     if (currentBoardCaps && !currentBoardCaps.canEdit) return;
+    localEditSeq += 1;
     boardDirty = true;
     setSaveStatus('saving');
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(persistBoardNow, 500);
+    if (saveInFlight) {
+      saveQueued = true;
+      return;
+    }
+    saveTimer = setTimeout(persistBoardNow, 450);
   }
 
   async function persistBoardNow() {
+    if (isHydratingBoard) return;
     if (currentBoardCaps && !currentBoardCaps.canEdit) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    boardDirty = false;
+    // Single-flight serialization: never allow two overlapping PUTs with the same
+    // expectedVersion, which previously triggered false 409 conflicts and reverted
+    // newly added canvas items.
+    if (saveInFlight) {
+      saveQueued = true;
+      return;
+    }
+
+    saveInFlight = true;
+    var boardIdAtSend = boardId;
+    var editSeqAtSend = localEditSeq;
+    var serializedState = serializeBoardState();
     var payload = {
       title: titleInput ? titleInput.value.trim() : 'New Collaborative Board',
       starred: starBtn ? starBtn.classList.contains('is-starred') : false,
-      state: serializeBoardState()
+      state: serializedState
     };
     if (serverBoardVersion != null) {
       payload.expectedVersion = serverBoardVersion;
     }
 
     try {
-      var res = await fetch('/api/boards/' + encodeURIComponent(boardId), {
+      var res = await fetch('/api/boards/' + encodeURIComponent(boardIdAtSend), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify(payload)
       });
+      if (boardId !== boardIdAtSend) return;
+
       if (res.status === 403) {
         pollBoardAccess();
         showToast('Read-only access: your changes were not saved.');
@@ -3581,13 +3668,29 @@
       }
       if (res.status === 409) {
         var conflict = await res.json().catch(function () { return null; });
-        if (conflict && conflict.serverBoard) {
-          serverBoardVersion = conflict.serverBoard.version || serverBoardVersion;
-          if (conflict.serverBoard.state) {
-            restoreBoardState(conflict.serverBoard.state);
-          }
+        if (conflict && conflict.serverBoard && conflict.serverBoard.version != null) {
+          serverBoardVersion = conflict.serverBoard.version;
         }
-        setSaveStatus('saved');
+        // Never blindly overwrite active local canvas edits on a 409!
+        // Adopt the latest serverBoardVersion, merge any remote-only items with
+        // our latest local state, and immediately retry the save.
+        if (conflictRetryCount < 3) {
+          conflictRetryCount += 1;
+          if (conflict && conflict.serverBoard && conflict.serverBoard.state) {
+            var latestLocal = serializeBoardState();
+            var merged = mergeBoardStatesPreferLocal(conflict.serverBoard.state, latestLocal);
+            if (merged && merged.modules) {
+              boardModules = merged.modules;
+            }
+          }
+          boardDirty = true;
+          saveQueued = true;
+          setSaveStatus('saving');
+        } else {
+          conflictRetryCount = 0;
+          boardDirty = true;
+          setSaveStatus('error');
+        }
         return;
       }
       if (!res.ok) {
@@ -3599,43 +3702,80 @@
       if (data && data.board && data.board.version != null) {
         serverBoardVersion = data.board.version;
       }
-      setSaveStatus('saved');
+      conflictRetryCount = 0;
+      loadedStateRef = serializedState;
+      lastSavedEditSeq = Math.max(lastSavedEditSeq, editSeqAtSend);
+      if (localEditSeq === editSeqAtSend && !saveQueued) {
+        boardDirty = false;
+        setSaveStatus('saved');
+      }
     } catch (e) {
       boardDirty = true;
       setSaveStatus('error');
+    } finally {
+      saveInFlight = false;
+      if (boardId !== boardIdAtSend) {
+        saveQueued = false;
+      } else if (saveQueued || localEditSeq > lastSavedEditSeq) {
+        saveQueued = false;
+        persistBoardNow();
+      }
     }
   }
 
   function flushBoardOnUnload() {
+    if (isHydratingBoard) return;
     if (currentBoardCaps && !currentBoardCaps.canEdit) return;
     if (window.WhiteboardSuite && typeof window.WhiteboardSuite.flush === 'function') {
       window.WhiteboardSuite.flush();
     }
-    if (!boardDirty && !saveTimer) return;
+    if (!boardDirty && !saveTimer && localEditSeq <= lastSavedEditSeq) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    boardDirty = false;
+    var boardIdAtSend = boardId;
+    var editSeqAtSend = localEditSeq;
     try {
-      var body = JSON.stringify({
+      var payload = {
         title: titleInput ? titleInput.value.trim() : 'New Collaborative Board',
         starred: starBtn ? starBtn.classList.contains('is-starred') : false,
         state: serializeBoardState()
-      });
-      fetch('/api/boards/' + encodeURIComponent(boardId), {
+      };
+      if (serverBoardVersion != null) {
+        payload.expectedVersion = serverBoardVersion;
+      }
+      fetch('/api/boards/' + encodeURIComponent(boardIdAtSend), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         keepalive: true,
-        body: body
-      });
+        body: JSON.stringify(payload)
+      })
+        .then(function (res) { return res && res.ok ? res.json().catch(function () { return null; }) : null; })
+        .then(function (data) {
+          if (data && data.board && data.board.version != null && boardId === boardIdAtSend) {
+            serverBoardVersion = data.board.version;
+            lastSavedEditSeq = Math.max(lastSavedEditSeq, editSeqAtSend);
+            if (localEditSeq === editSeqAtSend) boardDirty = false;
+          }
+        })
+        .catch(function () {});
     } catch (e) {}
   }
 
   window.addEventListener('pagehide', flushBoardOnUnload);
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') flushBoardOnUnload();
+    if (document.visibilityState === 'hidden') {
+      // On tab switch the page stays alive, so use the normal serialized save
+      // path to keep serverBoardVersion in sync instead of a fire-and-forget PUT.
+      if (window.WhiteboardSuite && typeof window.WhiteboardSuite.flush === 'function') {
+        window.WhiteboardSuite.flush();
+      }
+      if (boardDirty || saveTimer || localEditSeq > lastSavedEditSeq) {
+        persistBoardNow();
+      }
+    }
   });
 
   /* A board may be requested by id (/app/assap/002c5f) or by its pretty slug
@@ -3997,20 +4137,23 @@
       return;
     }
 
-    // Save current canvas module items before switching away — but only when
-    // the canvas actually belongs to the module we are leaving. During a URL
-    // override view the canvas is not the board's own content.
-    if (currentActiveModule && currentActiveModule !== 'project-planning' && currentActiveModule === savedActiveModule) {
+    // Save current canvas module items before switching away so newly added
+    // items on any module (including deep-linked modules) are never lost.
+    if (currentActiveModule && currentActiveModule !== 'project-planning') {
+      var snap = serializeBoardState();
       var keepWb = (currentActiveModule === 'whiteboard' && window.WhiteboardSuite && window.WhiteboardSuite.isOpen())
         ? window.WhiteboardSuite.getState()
         : (boardModules[currentActiveModule] && boardModules[currentActiveModule].whiteboardState);
-      boardModules[currentActiveModule] = {
-        version: 2,
-        items: serializeBoardState().items,
-        connectors: JSON.parse(JSON.stringify(connectors)),
-        paths: serializeBoardState().paths
-      };
-      if (keepWb) boardModules[currentActiveModule].whiteboardState = keepWb;
+      var modSnap = (boardModules[currentActiveModule] && typeof boardModules[currentActiveModule] === 'object')
+        ? boardModules[currentActiveModule]
+        : {
+            version: 2,
+            items: snap.items,
+            connectors: JSON.parse(JSON.stringify(connectors)),
+            paths: snap.paths
+          };
+      if (keepWb) modSnap.whiteboardState = keepWb;
+      boardModules[currentActiveModule] = modSnap;
     }
 
     currentActiveModule = normalized;
@@ -4083,7 +4226,17 @@
   });
 
   async function loadBoardFromServer() {
+    var myLoadSeq = ++loadBoardSeq;
     isHydratingBoard = true;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    saveQueued = false;
+    boardDirty = false;
+    conflictRetryCount = 0;
+    historyStack = [];
+    redoStack = [];
     clearCanvasElementsOnly();
     starterDismissedByUser = false;
     boardModules = {};
@@ -4103,6 +4256,8 @@
     try {
       try {
         var board = await fetchBoardByAnyId(boardId);
+        // Ignore stale hydration responses if another board navigation started
+        if (myLoadSeq !== loadBoardSeq) return;
         if (board) {
           boardId = board.id || boardId;
           serverBoardVersion = board.version || 1;
@@ -4305,8 +4460,10 @@
       }
       insertTemplateByType(currentActiveModule, 180, 110);
     } finally {
-      isHydratingBoard = false;
-      syncEmptyBoardStarter();
+      if (myLoadSeq === loadBoardSeq) {
+        isHydratingBoard = false;
+        syncEmptyBoardStarter();
+      }
     }
   }
 
@@ -4320,13 +4477,21 @@
       ? targetModule
       : (savedActiveModule || DEFAULT_WORKSPACE_MODULE);
     var sameBoard = String(nextId) === String(boardId);
-    boardId = nextId;
-    initialTemplate = nextMod;
 
     if (sameBoard) {
+      boardId = nextId;
+      initialTemplate = nextMod;
       switchWorkspaceModule(nextMod, pushHistoryEntry);
       return;
     }
+
+    // Flush any unsaved edits on the outgoing board before switching boardId.
+    if (boardDirty || saveTimer || localEditSeq > lastSavedEditSeq) {
+      flushBoardOnUnload();
+    }
+    serverBoardVersion = null;
+    boardId = nextId;
+    initialTemplate = nextMod;
 
     var nextUrl = buildBoardPath(boardId, '') + '?module=' + encodeURIComponent(nextMod);
     if (pushHistoryEntry !== false && window.history && window.history.pushState) {

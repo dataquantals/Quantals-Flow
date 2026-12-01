@@ -493,6 +493,39 @@
   var planSyncStatus = 'idle'; // idle | saving | saved | local-only | error
   var serverPlanVersion = null;
   var hasUnsavedLocalEdits = false;
+  var localEditSeq = 0;
+  var lastSavedEditSeq = 0;
+  var planConflictRetries = 0;
+
+  function mergeListPreferLocal(serverList, localList) {
+    var localArr = Array.isArray(localList) ? localList : [];
+    var serverArr = Array.isArray(serverList) ? serverList : [];
+    if (!serverArr.length) return localArr.slice();
+    if (!localArr.length) return serverArr.slice();
+    var localKeys = Object.create(null);
+    localArr.forEach(function (item) {
+      var k = item && (item.id || item.wbs || item.key);
+      if (k != null) localKeys[String(k)] = true;
+    });
+    var merged = localArr.slice();
+    serverArr.forEach(function (item) {
+      var k = item && (item.id || item.wbs || item.key);
+      if (k != null && !localKeys[String(k)]) {
+        merged.push(item);
+      }
+    });
+    return merged;
+  }
+
+  function mergePlansPreferLocal(serverPlan, localPlan) {
+    if (!localPlan || typeof localPlan !== 'object') return serverPlan;
+    if (!serverPlan || typeof serverPlan !== 'object') return localPlan;
+    var merged = Object.assign({}, serverPlan, localPlan);
+    LIST_KEYS.forEach(function (key) {
+      merged[key] = mergeListPreferLocal(serverPlan[key], localPlan[key]);
+    });
+    return merged;
+  }
 
   function planApiUrl() {
     return '/api/projects/' + encodeURIComponent(currentBoardId);
@@ -518,7 +551,10 @@
      Convex. "convexSynced: false" means the local write succeeded but the mirror
      did not, so the next edit retries. */
   function flushPlanToServer() {
-    planSyncTimer = null;
+    if (planSyncTimer) {
+      clearTimeout(planSyncTimer);
+      planSyncTimer = null;
+    }
     if (!state || !currentBoardId || typeof fetch !== 'function') return;
     /* Never persist a demo template under the canonical blank workspace id:
        that is what kept resurrecting the sample plan on the server. */
@@ -534,6 +570,7 @@
     planSyncInFlight = true;
     planSyncStatus = 'saving';
     var boardIdAtSend = currentBoardId;
+    var editSeqAtSend = localEditSeq;
 
     var payloadBody = { plan: state, stateVersion: STATE_VERSION };
     if (serverPlanVersion != null) payloadBody.expectedVersion = serverPlanVersion;
@@ -547,13 +584,25 @@
       .then(function (res) {
         if (res.status === 409) {
           return res.json().then(function (conflictData) {
-            if (conflictData && conflictData.serverPlan) {
-              state = normalizeState(conflictData.serverPlan, state.projectName);
-              serverPlanVersion = conflictData.serverVersion || serverPlanVersion;
-              hasUnsavedLocalEdits = false;
+            if (currentBoardId !== boardIdAtSend) return null;
+            if (conflictData && conflictData.serverVersion != null) {
+              serverPlanVersion = conflictData.serverVersion;
+            }
+            // Never wipe out active local edits on a 409 conflict: merge local
+            // additions/edits with the server plan and retry with the new version.
+            if (conflictData && conflictData.serverPlan && planConflictRetries < 3) {
+              planConflictRetries += 1;
+              state = normalizeState(
+                mergePlansPreferLocal(conflictData.serverPlan, state),
+                state.projectName
+              );
+              hasUnsavedLocalEdits = true;
               writeLocalState();
               renderAll();
-              notify('Newer edits found from another device — synced latest plan');
+              planSyncQueued = true;
+            } else {
+              planConflictRetries = 0;
+              planSyncStatus = 'error';
             }
             return null;
           });
@@ -562,10 +611,14 @@
         return res.json();
       })
       .then(function (data) {
-        if (!data) return;
+        if (!data || currentBoardId !== boardIdAtSend) return;
         if (data.version != null) serverPlanVersion = data.version;
-        hasUnsavedLocalEdits = false;
-        planSyncStatus = data && data.convexSynced ? 'saved' : 'local-only';
+        planConflictRetries = 0;
+        lastSavedEditSeq = Math.max(lastSavedEditSeq, editSeqAtSend);
+        if (localEditSeq === editSeqAtSend && !planSyncQueued) {
+          hasUnsavedLocalEdits = false;
+          planSyncStatus = data && data.convexSynced ? 'saved' : 'local-only';
+        }
       })
       .catch(function (err) {
         planSyncStatus = 'error';
@@ -574,18 +627,20 @@
       .then(function () {
         planSyncInFlight = false;
         if (currentBoardId !== boardIdAtSend) planSyncQueued = false;
-        if (planSyncQueued) {
+        if (planSyncQueued || (currentBoardId === boardIdAtSend && localEditSeq > lastSavedEditSeq && planSyncStatus !== 'error')) {
           planSyncQueued = false;
-          schedulePlanSync();
+          flushPlanToServer();
         }
       });
   }
 
-  /* Push a still-debounced edit right away (board switch, tab close). */
+  /* Push a still-debounced edit right away (board switch, tab switch). */
   function flushPendingPlan() {
-    if (!planSyncTimer) return;
-    clearTimeout(planSyncTimer);
-    planSyncTimer = null;
+    if (!planSyncTimer && !hasUnsavedLocalEdits && localEditSeq <= lastSavedEditSeq) return;
+    if (planSyncTimer) {
+      clearTimeout(planSyncTimer);
+      planSyncTimer = null;
+    }
     flushPlanToServer();
   }
 
@@ -597,25 +652,37 @@
       clearTimeout(planSyncTimer);
       planSyncTimer = null;
     }
-    if (!hasUnsavedLocalEdits) return;
+    if (!hasUnsavedLocalEdits && localEditSeq <= lastSavedEditSeq) return;
     if (!state || !currentBoardId || typeof fetch !== 'function') return;
     if (currentBoardId === BLANK_WORKSPACE_ID && isDemoFingerprint(state)) return;
+    var boardIdAtSend = currentBoardId;
+    var editSeqAtSend = localEditSeq;
     try {
-      var body = JSON.stringify({ plan: state, stateVersion: STATE_VERSION });
+      var payload = { plan: state, stateVersion: STATE_VERSION };
+      if (serverPlanVersion != null) payload.expectedVersion = serverPlanVersion;
+      var body = JSON.stringify(payload);
       if (body.length > 60000) return;
-      hasUnsavedLocalEdits = false;
       fetch(planApiUrl(), {
         method: 'PUT',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: body,
         keepalive: true
-      });
+      })
+        .then(function (res) { return res && res.ok ? res.json().catch(function () { return null; }) : null; })
+        .then(function (data) {
+          if (data && data.version != null && currentBoardId === boardIdAtSend) {
+            serverPlanVersion = data.version;
+            lastSavedEditSeq = Math.max(lastSavedEditSeq, editSeqAtSend);
+            if (localEditSeq === editSeqAtSend) hasUnsavedLocalEdits = false;
+          }
+        })
+        .catch(function () {});
     } catch (e) {}
   }
 
   /* Always reconcile with the authoritative server plan unless the user has
-     unsaved local edits in flight for the exact same version. */
+     unsaved local edits or a save in flight — never clobber active local edits. */
   function hydratePlanFromServer(projectTitle) {
     if (!currentBoardId || typeof fetch !== 'function') return;
     var boardIdAtRequest = currentBoardId;
@@ -633,7 +700,12 @@
         if (!hasPlanContent(data.plan) && !Array.isArray(data.plan.wbsPhases)) return;
 
         var incomingVersion = data.version != null ? Number(data.version) : 1;
-        if (hasUnsavedLocalEdits && serverPlanVersion != null && incomingVersion <= serverPlanVersion) {
+        // Never overwrite local state while the user has active unsaved edits
+        // or a save is pending/in-flight (even when serverPlanVersion is still null).
+        if (hasUnsavedLocalEdits || planSyncInFlight || planSyncTimer || localEditSeq > lastSavedEditSeq) {
+          if (serverPlanVersion == null) {
+            serverPlanVersion = incomingVersion;
+          }
           return;
         }
 
@@ -651,10 +723,18 @@
   }
 
   function loadState(boardId, projectTitle) {
+    if (planSyncTimer) {
+      clearTimeout(planSyncTimer);
+      planSyncTimer = null;
+    }
+    planSyncQueued = false;
+    planConflictRetries = 0;
     currentBoardId = boardId || 'default-project-workspace';
     state = null;
     serverPlanVersion = null;
     hasUnsavedLocalEdits = false;
+    localEditSeq = 0;
+    lastSavedEditSeq = 0;
     var isQuantals = (currentBoardId === 'data-quantals-plan');
     try {
       var raw = localStorage.getItem(STORAGE_PREFIX + currentBoardId);
@@ -694,6 +774,7 @@
   function persistState() {
     if (!state) return;
     state.updatedAt = Date.now();
+    localEditSeq += 1;
     hasUnsavedLocalEdits = true;
     writeLocalState();
     schedulePlanSync();
@@ -3754,7 +3835,9 @@
     /* A debounced save would otherwise be lost when the tab closes mid-timer. */
     window.addEventListener('pagehide', flushPlanOnUnload);
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden') flushPlanOnUnload();
+      // On tab switch the page remains open; use the serialized save path so
+      // serverPlanVersion stays in sync instead of causing a 409 on return.
+      if (document.visibilityState === 'hidden') flushPendingPlan();
     });
     ensureShellMounted();
 
