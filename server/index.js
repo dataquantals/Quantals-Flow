@@ -145,7 +145,16 @@ export async function handleApi(req, res) {
   if (pathname === '/api/profile/avatar-upload-url' && req.method === 'POST') return api.avatarUploadUrl(req, res);
   if (pathname === '/api/auth/change-password' && req.method === 'POST') return api.changePassword(req, res);
   if (pathname === '/api/auth/config' && req.method === 'GET') return api.authConfig(req, res);
-  if (pathname === '/api/auth/clerk-sync' && req.method === 'POST') return api.clerkSync(req, res);
+  if (pathname === '/api/auth/convex-sync' && req.method === 'POST') return api.convexAuthSync(req, res);
+  if (pathname === '/api/auth/google/start' && req.method === 'POST') return api.googleAuthStart(req, res);
+  if (pathname === '/api/auth/google/complete' && req.method === 'POST') return api.googleAuthComplete(req, res);
+  if (pathname === '/api/auth/passkey/start' && req.method === 'POST') return api.passkeyAuthStart(req, res);
+  if (pathname === '/api/auth/passkey/finish' && req.method === 'POST') return api.passkeyAuthFinish(req, res);
+  if (pathname === '/api/auth/passkey/list' && req.method === 'GET') return api.passkeyList(req, res);
+  if (pathname === '/api/auth/passkey/add/start' && req.method === 'POST') return api.passkeyAddStart(req, res);
+  if (pathname === '/api/auth/passkey/add/verify' && req.method === 'POST') return api.passkeyAddVerify(req, res);
+  if (pathname === '/api/auth/passkey/add/finish' && req.method === 'POST') return api.passkeyAddFinish(req, res);
+  if (pathname === '/api/auth/passkey/remove' && req.method === 'POST') return api.passkeyRemove(req, res);
   if (pathname === '/api/convex/status' && req.method === 'GET') return api.convexStatus(req, res);
   if (pathname === '/api/ai/generate' && req.method === 'POST') return api.generateAi(req, res);
   if (pathname === '/api/ai/status' && req.method === 'GET') return api.aiStatusApi(req, res);
@@ -196,6 +205,11 @@ export async function handleApi(req, res) {
     const memberId = decodeURIComponent(boardMemberItemMatch[2]);
     if (req.method === 'PATCH' || req.method === 'PUT') return api.updateBoardMemberApi(req, res, boardId, memberId);
     if (req.method === 'DELETE') return api.removeBoardMemberApi(req, res, boardId, memberId);
+  }
+
+  const boardModulesMatch = pathname.match(/^\/api\/boards\/([^/]+)\/modules$/);
+  if (boardModulesMatch && req.method === 'POST') {
+    return api.updateBoardModulesApi(req, res, decodeURIComponent(boardModulesMatch[1]));
   }
 
   const boardSubMatch = pathname.match(/^\/api\/boards\/([^/]+)\/(members|invitations|access)$/);
@@ -275,7 +289,7 @@ export async function handleApi(req, res) {
     return api.getActivityDetailApi(req, res, decodeURIComponent(activityDetailMatch[1]));
   }
 
-  /* ---- Multi-Tenant Clerk Organisations & People & Teams API ---- */
+  /* ---- Multi-Tenant Organisations & People & Teams API ---- */
   if (pathname === '/api/orgs' && req.method === 'GET') return api.listOrgsApi(req, res);
   if (pathname === '/api/orgs' && req.method === 'POST') return api.createOrgApi(req, res);
   if (pathname === '/api/orgs/switch' && req.method === 'POST') return api.switchOrgApi(req, res);
@@ -428,8 +442,7 @@ const server = http.createServer(async (req, res) => {
       path.join(config.root, 'server'),
       path.join(config.root, 'src'),
       path.join(config.root, 'shared'),
-      path.join(config.root, 'convex'),
-      path.join(config.root, '.clerk')
+      path.join(config.root, 'convex')
     ].filter(Boolean);
     if (blocked.some((dir) => target === dir || target.startsWith(dir + path.sep))) {
       return sendJson(res, 404, { error: 'Not found.' });

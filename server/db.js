@@ -498,6 +498,9 @@ export function listBoards({ query = '', starredOnly = false, userId } = {}) {
     }
     const state = parseStateJson(row.state_json);
     const activeModule = state.activeModule || (state.workspaceMode === 'project-planning' ? 'project-planning' : '');
+    const enabledModules = Array.isArray(state.enabledModules) && state.enabledModules.length
+      ? state.enabledModules
+      : (activeModule ? [activeModule] : ['mindmap']);
     const permission = row.user_id === userId
       ? 'owner'
       : (callerIsOwner ? 'owner' : (row.board_perm || row.ws_perm || 'viewer'));
@@ -510,6 +513,7 @@ export function listBoards({ query = '', starredOnly = false, userId } = {}) {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       activeModule,
+      enabledModules,
       hasSavedState: Boolean(row.state_json && row.state_json !== '{}'),
       permission,
       canDelete: Boolean(caps.canDelete),
@@ -563,6 +567,13 @@ export function resolveBoardAccess(id, userId) {
   }
 
   return null;
+}
+
+/** True when a board row with this raw id exists in SQLite (owned by any user). */
+export function boardExistsInDb(id) {
+  const rawId = String(id || '');
+  if (!rawId) return false;
+  return Boolean(db.prepare('SELECT 1 FROM boards WHERE id = ? LIMIT 1').get(rawId));
 }
 
 /** A board the caller owns or has been granted access to, or null. */

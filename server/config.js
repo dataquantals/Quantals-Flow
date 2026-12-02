@@ -70,14 +70,10 @@ export const config = {
     keyPrefix: (process.env.REDIS_KEY_PREFIX || 'qf').trim()
   },
 
-  clerk: {
-    appId: process.env.CLERK_APP_ID || 'app_3J61UxGk74wsSiFkJfzJwBqbNUn',
-    publishableKey:
-      process.env.CLERK_PUBLISHABLE_KEY ||
-      process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
-      process.env.VITE_CLERK_PUBLISHABLE_KEY ||
-      '',
-    secretKey: process.env.CLERK_SECRET_KEY || ''
+  convexAuth: {
+    siteUrl: (process.env.SITE_URL || process.env.APP_ORIGIN || 'http://localhost:12000').trim(),
+    passkeyRpId: (process.env.PASSKEY_RP_ID || 'localhost').trim(),
+    passkeyOrigin: (process.env.PASSKEY_ORIGIN || process.env.SITE_URL || 'http://localhost:12000').trim()
   },
 
   deepseekApiKey: process.env.DEEPSEEK_API_KEY || '',
@@ -133,9 +129,6 @@ if (!config.isTest) {
   }
   if (!config.redis.url) {
     console.warn('[config] REDIS_URL is not set — optional Redis cache stays disabled (SQLite + Convex active).');
-  }
-  if (!config.clerk.publishableKey || !config.clerk.secretKey) {
-    console.warn('[config] CLERK_PUBLISHABLE_KEY or CLERK_SECRET_KEY is not set — Google / SSO sign-in stays disabled.');
   }
   if (!config.deepseekApiKey && !config.openrouterApiKey) {
     console.warn('[config] Neither DEEPSEEK_API_KEY nor OPENROUTER_API_KEY is set — AI copilot stays disabled.');

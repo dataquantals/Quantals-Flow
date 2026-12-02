@@ -2,11 +2,53 @@ import { query, mutation } from './_generated/server.js';
 import { v, ConvexError } from 'convex/values';
 import { requireUser, owns } from './authHelpers';
 
+function normalizeStateObject(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return state;
+  if (Object.keys(state).length === 0) return null;
+  const normalized = { ...state };
+  const enabled = Array.isArray(normalized.enabledModules)
+    ? Array.from(new Set(normalized.enabledModules.map((m) => String(m || '').trim().toLowerCase()).filter(Boolean)))
+    : [];
+  const active = normalized.activeModule ? String(normalized.activeModule).trim().toLowerCase() : '';
+  if (active && !enabled.includes(active)) enabled.push(active);
+  if (enabled.length) normalized.enabledModules = enabled;
+  if (enabled.length || (normalized.modules && typeof normalized.modules === 'object')) {
+    const mods = (normalized.modules && typeof normalized.modules === 'object' && !Array.isArray(normalized.modules))
+      ? { ...normalized.modules }
+      : {};
+    for (const m of enabled) {
+      if (!mods[m] || typeof mods[m] !== 'object') {
+        mods[m] = { version: 2, items: [], connectors: [], paths: [] };
+      } else {
+        mods[m] = {
+          ...mods[m],
+          version: mods[m].version || 2,
+          items: Array.isArray(mods[m].items) ? mods[m].items : [],
+          connectors: Array.isArray(mods[m].connectors) ? mods[m].connectors : [],
+          paths: Array.isArray(mods[m].paths) ? mods[m].paths : []
+        };
+      }
+    }
+    normalized.modules = mods;
+  }
+  return normalized;
+}
+
+function normalizeStateJson(stateJson) {
+  if (!stateJson || stateJson === '{}') return '{}';
+  try {
+    const parsed = JSON.parse(stateJson);
+    const normalized = normalizeStateObject(parsed);
+    return normalized ? JSON.stringify(normalized) : '{}';
+  } catch {
+    return stateJson;
+  }
+}
+
 function present(row) {
   let state = null;
   try {
-    state = row.stateJson ? JSON.parse(row.stateJson) : null;
-    if (state && Object.keys(state).length === 0) state = null;
+    state = row.stateJson ? normalizeStateObject(JSON.parse(row.stateJson)) : null;
   } catch {
     state = null;
   }
@@ -95,7 +137,7 @@ export const upsert = mutation({
         category: args.category || 'Strategy & Planning',
         starred: Boolean(args.starred),
         stateVersion: args.stateVersion !== undefined ? Number(args.stateVersion) : 1,
-        stateJson: args.stateJson || '{}',
+        stateJson: normalizeStateJson(args.stateJson || '{}'),
         createdAt: now,
         updatedAt: now
       });
@@ -129,7 +171,7 @@ export const upsert = mutation({
         category: args.category !== undefined ? args.category : existing.category,
         starred: args.starred !== undefined ? Boolean(args.starred) : existing.starred,
         stateVersion: nextVersion,
-        stateJson: args.stateJson !== undefined ? args.stateJson : existing.stateJson,
+        stateJson: args.stateJson !== undefined ? normalizeStateJson(args.stateJson) : existing.stateJson,
         updatedAt: now
       });
     }
@@ -273,6 +315,74 @@ export const deleteItem = mutation({
       }
     } else {
       state.items = removeFrom(state.items);
+    }
+
+    const nextVersion = (existing.stateVersion || 1) + 1;
+    await ctx.db.patch(existing._id, {
+      stateJson: JSON.stringify(state),
+      stateVersion: nextVersion,
+      updatedAt: now
+    });
+
+    const updated = await ctx.db
+      .query('boards')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    return present(updated);
+  }
+});
+
+/**
+ * Persist a project/board's enabled workspace modules and activeModule atomically
+ * in Convex so "+ Add" / "Added" / "Active" badges stay in sync across reloads & devices.
+ */
+export const setWorkspaceModules = mutation({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    boardId: v.string(),
+    enabledModules: v.array(v.string()),
+    activeModule: v.optional(v.string())
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    const now = Date.now();
+    const existing = await ctx.db
+      .query('boards')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    if (!existing) throw new ConvexError('Board not found');
+    if (!owns(existing, userId)) throw new ConvexError('Forbidden');
+
+    let state = {};
+    try {
+      state = existing.stateJson ? JSON.parse(existing.stateJson) : {};
+    } catch {
+      state = {};
+    }
+    const cleanModules = Array.from(
+      new Set(
+        (args.enabledModules || [])
+          .map((m) => String(m || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    const nextActive = args.activeModule
+      ? String(args.activeModule).trim().toLowerCase()
+      : (state.activeModule || cleanModules[0] || 'mindmap');
+    if (nextActive && !cleanModules.includes(nextActive)) {
+      cleanModules.push(nextActive);
+    }
+
+    state.version = state.version || 2;
+    state.enabledModules = cleanModules;
+    state.activeModule = nextActive;
+    state.workspaceMode = nextActive === 'project-planning' ? 'project-planning' : 'canvas';
+    if (!state.modules || typeof state.modules !== 'object') state.modules = {};
+    for (const mod of cleanModules) {
+      if (!state.modules[mod] || typeof state.modules[mod] !== 'object') {
+        state.modules[mod] = { version: 2, items: [], connectors: [], paths: [] };
+      }
     }
 
     const nextVersion = (existing.stateVersion || 1) + 1;

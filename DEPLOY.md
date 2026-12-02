@@ -26,15 +26,16 @@ secrets — never commit them.
 | `CONVEX_URL` | API host | yes for sync | e.g. `https://<deployment>.convex.cloud` |
 | `CONVEX_SITE_URL` | API host | yes for sync | e.g. `https://<deployment>.convex.site` |
 | `CONVEX_DEPLOY_KEY` | API host | yes for sync | Write credential. **Secret.** |
-| `CLERK_PUBLISHABLE_KEY` | API host | no | Enables the Clerk SSO buttons. |
-| `CLERK_SECRET_KEY` | API host | no | Verifies Clerk sessions. **Secret.** |
-| `CLERK_APP_ID` | API host | no | Clerk app identifier. |
+| `AUTH_GOOGLE_CLIENT_ID` | Convex Dashboard | yes for Google | Google OAuth 2.0 Client ID for Convex Auth 2.0. |
+| `AUTH_GOOGLE_CLIENT_SECRET` | Convex Dashboard | yes for Google | Google OAuth 2.0 Client Secret. **Secret.** |
+| `PASSKEY_RP_ID` | Convex Dashboard | production | Relying Party domain without scheme/port (e.g. `quantalflow.com`). |
+| `PASSKEY_ORIGIN` | Convex Dashboard | production | Allowed WebAuthn/OAuth origin(s), comma-separated (e.g. `https://quantalflow.com`). |
+| `SITE_URL` | Convex Dashboard | production | Canonical site origin (e.g. `https://quantalflow.com`). |
 | `DEEPSEEK_API_KEY` | API host | no | Enables *Edit with AI* / plan copilot. **Secret.** |
 | `SEED_EMAIL`, `SEED_PASSWORD`, `SEED_NAME` | API host | no | Account created by `npm run seed`. |
 | `API_ORIGIN` | **Vercel** | only for Option B | Absolute URL of the API host (no trailing slash). |
 
-`CONVEX_URL` also accepts `NEXT_PUBLIC_CONVEX_URL`; the Clerk publishable key
-also accepts `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `VITE_CLERK_PUBLISHABLE_KEY`.
+`CONVEX_URL` also accepts `NEXT_PUBLIC_CONVEX_URL`.
 
 ## Option A — one Node host (simplest, everything works)
 
@@ -44,7 +45,7 @@ and can mount a disk.
 ```
 Build:            npm install
 Start:            node server/index.js      (or: npm start)
-Health:           GET /api/auth/config   (200 with the Clerk/Convex keys it knows)
+Health:           GET /api/auth/config   (200 with the Convex Auth 2.0 configuration)
 Disk mount:       /var/data   →   DB_FILE=/var/data/app.db
 ```
 

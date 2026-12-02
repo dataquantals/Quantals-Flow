@@ -21,11 +21,14 @@ const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64, maxmem: 96 * 1024 * 1024 };
 
 /**
  * Maximum idle window enforced server-side, independent of any browser
- * cookie expiry. 10 minutes = 600 seconds = 600,000 ms. Active requests roll
- * the window forward; a gap longer than this forces re-authentication even if
- * the (session, non-persistent) cookie was never deleted by the browser.
+ * cookie expiry. Default is 24 hours (configurable via SESSION_IDLE_TIMEOUT_MS)
+ * so active canvas work sessions are never unexpectedly dropped mid-task.
+ * Active requests roll the window forward up to the 7-day absolute TTL.
  */
-export const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+export const IDLE_TIMEOUT_MS = Math.max(
+  60 * 60 * 1000,
+  Number(process.env.SESSION_IDLE_TIMEOUT_MS || 24 * 60 * 60 * 1000)
+);
 
 function signingSecret() {
   return config.convex.syncSecret || 'quantalflow-default-hmac-secret';
@@ -277,7 +280,7 @@ export function createUser({ email, name, passwordHash, role = 'member' }) {
   }
 }
 
-export async function findOrCreateClerkUser({ email, name }) {
+export async function findOrCreateOAuthUser({ email, name, avatarUrl = '' }) {
   const normalized = normalizeEmail(email);
   let existing = findUserByEmail(normalized);
   if (!config.isTest) {
@@ -287,6 +290,10 @@ export async function findOrCreateClerkUser({ email, name }) {
     } catch {}
   }
   if (existing) {
+    if (avatarUrl && !existing.avatar_url) {
+      try { db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(avatarUrl, existing.id); } catch {}
+      existing = findUserById(existing.id);
+    }
     await syncUserToConvex(existing);
     return findUserById(existing.id);
   }
@@ -297,8 +304,11 @@ export async function findOrCreateClerkUser({ email, name }) {
     passwordHash: placeholderHash,
     role: 'member'
   });
+  if (avatarUrl && created?.id) {
+    try { db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(avatarUrl, created.id); } catch {}
+  }
   if (created?._convexSyncPromise) await created._convexSyncPromise;
-  return created;
+  return created?.id ? findUserById(created.id) : created;
 }
 
 /**
@@ -502,10 +512,11 @@ export async function getSessionUserWithConvexFallback(token) {
       }
     );
     if (localUser) {
+      const now = Date.now();
       db.prepare(
-        `INSERT OR REPLACE INTO sessions (id, user_id, created_at, expires_at)
-         VALUES (?, ?, ?, ?)`
-      ).run(token, localUser.id, Date.now(), signedPayload.exp);
+        `INSERT OR REPLACE INTO sessions (id, user_id, created_at, expires_at, last_activity)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(token, localUser.id, now, signedPayload.exp, now);
       return publicUser(localUser);
     }
   }

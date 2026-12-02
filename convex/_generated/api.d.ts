@@ -17,6 +17,7 @@ import type * as crm from "../crm.js";
 import type * as crons from "../crons.js";
 import type * as files from "../files.js";
 import type * as health from "../health.js";
+import type * as http from "../http.js";
 import type * as invoices from "../invoices.js";
 import type * as knowledge from "../knowledge.js";
 import type * as leads from "../leads.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   files: typeof files;
   health: typeof health;
+  http: typeof http;
   invoices: typeof invoices;
   knowledge: typeof knowledge;
   leads: typeof leads;
@@ -92,4 +94,9 @@ export declare const internal: FilterApi<
   FunctionReference<any, "internal">
 >;
 
-export declare const components: {};
+export declare const components: {
+  auth: import("@convex-dev/auth/_generated/component.js").ComponentApi<"auth">;
+  authPasskey: import("@convex-dev/auth/components/passkey/_generated/component.js").ComponentApi<"authPasskey">;
+  authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
+  authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
+};

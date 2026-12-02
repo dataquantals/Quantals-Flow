@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&family=Fragment+Mono&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/css/styles.css?v=e7f5efe2" />
-  <link rel="stylesheet" href="/assets/css/pages.css?v=097f022f" />
+  <link rel="stylesheet" href="/assets/css/pages.css?v=0a607841" />
   <link rel="stylesheet" href="/assets/css/folder.css?v=84a0fa3c" />
   <link rel="stylesheet" href="/assets/css/project-planning.css?v=18e59eab" />
   <link rel="stylesheet" href="/assets/css/project-os.css?v=d070eb29" />
@@ -28,7 +28,7 @@
   <link rel="icon" type="image/png" href="/assets/img/favicon-192.png?v=c3219264" sizes="192x192" />
   <link rel="icon" type="image/png" href="/assets/img/favicon.png?v=446cf5ea" sizes="512x512" />
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png?v=17cdea16" />
-  <script src="/assets/js/save-state.js?v=d063b18d"></script>
+  <script src="/assets/js/save-state.js?v=eaa76b2a"></script>
   <script src="/assets/js/optimistic-ui.js?v=6ed26112"></script>
   <script src="/assets/js/qf-dialog.js?v=d8c68d83"></script>
   <script src="/assets/js/org-switcher.js?v=d382b83a" defer></script>
@@ -48,7 +48,7 @@
     </div>
 
     <div class="dash-top__right">
-      <a class="btn btn--ghost dash-profile-btn is-active" id="clerk-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
+      <a class="btn btn--ghost dash-profile-btn is-active" id="auth-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
         <span class="dash-profile-avatar" id="prof-header-initial">&mdash;</span>
         <span id="prof-header-name">Profile</span>
       </a>
@@ -198,6 +198,24 @@
       </form>
     </section>
 
+    <!-- Passkeys & Passwordless Security Section (Convex Auth 2.0) -->
+    <section class="profile-card">
+      <div class="profile-card__header">
+        <div>
+          <h2 class="profile-card__title">Passkeys &amp; Passwordless Sign-In</h2>
+          <p class="profile-card__desc">Sign in faster and more securely using Face ID, Touch ID, or Windows Hello backed by Convex Auth 2.0.</p>
+        </div>
+      </div>
+
+      <div class="profile-action-row" style="margin-top:8px;">
+        <button type="button" class="btn btn--blue" id="btn-register-passkey">
+          Register Passkey
+        </button>
+        <div class="profile-status-msg" id="prof-passkey-msg" role="status" aria-live="polite"></div>
+      </div>
+      <div id="passkeys-list" style="margin-top:12px;"></div>
+    </section>
+
     <!-- Workspace Details & Integration Status -->
     <section class="profile-card">
       <div class="profile-card__header">
@@ -221,13 +239,14 @@
           <strong class="profile-infra-val" id="profile-infra-date">&mdash;</strong>
         </div>
         <div class="profile-infra-item">
-          <span class="profile-infra-label">Storage Backend</span>
-          <strong class="profile-infra-val" style="color:#059669;">SQLite WAL</strong>
+          <span class="profile-infra-label">Auth &amp; Storage</span>
+          <strong class="profile-infra-val" style="color:#059669;">Convex Auth 2.0 + Cloud</strong>
         </div>
       </div>
     </section>
   </main>
 
 <script src="/assets/js/profile.js?v=c09b99c0"></script>
+  <script src="/assets/js/convex-auth-bridge.js?v=68021952"></script>
 </body>
 </html>

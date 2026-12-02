@@ -3694,15 +3694,9 @@
         }
       } catch (_) {}
 
-      if (serverValid && cachedValid) {
-        // Prefer server state unless localStorage holds a strictly newer timestamped
-        // edit that didn't finish flushing before reload.
-        var serverTs = Number(savedState.updatedAt) || 0;
-        var cachedTs = Number(cachedValid.updatedAt) || 0;
-        hydrated = (serverTs > 0 && cachedTs > serverTs)
-          ? cachedValid
-          : JSON.parse(JSON.stringify(savedState));
-      } else if (serverValid) {
+      if (serverValid) {
+        // Server / Convex state is the single source of truth across devices.
+        // Never let a stale or clock-skewed localStorage copy shadow Convex data.
         hydrated = JSON.parse(JSON.stringify(savedState));
       } else if (cachedValid) {
         hydrated = cachedValid;

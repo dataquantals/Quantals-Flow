@@ -100,7 +100,7 @@
 
       bodyEl.innerHTML =
         '<h1>Create Your Organisation</h1>' +
-        '<p class="ob-sub">Set up your isolated multi-tenant workspace backed by Clerk Organisations.</p>' +
+        '<p class="ob-sub">Set up your isolated multi-tenant workspace backed by Convex Auth 2.0.</p>' +
         '<div class="ob-grid">' +
           '<div class="ob-field ob-field--full"><label for="ob-name">Organisation Name *</label><input id="ob-name" value="' + esc(state.name) + '" placeholder="e.g. Data Quantals Solution, University of Lusaka" required /></div>' +
           '<div class="ob-field"><label for="ob-industry">Industry</label><select id="ob-industry">' +

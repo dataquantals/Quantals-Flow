@@ -33,22 +33,20 @@ const planningIndexes = (table) =>
 
 export default defineSchema({
   users: defineTable({
-    email: v.string(),
-    name: v.string(),
-    role: v.string(),
+    email: v.optional(v.string()),
+    name: v.optional(v.string()),
+    role: v.optional(v.string()),
     title: v.optional(v.string()),
     company: v.optional(v.string()),
     bio: v.optional(v.string()),
     passwordHash: v.optional(v.string()),
-    clerkId: v.optional(v.string()),
     externalId: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
     avatarStorageId: v.optional(v.string()),
     onboardingCompletedAt: v.optional(v.number()),
-    createdAt: v.number()
+    createdAt: v.optional(v.number())
   })
-    .index('by_email', ['email'])
-    .index('by_clerk_id', ['clerkId']),
+    .index('by_email', ['email']),
 
   sessions: defineTable({
     token: v.string(),
@@ -553,7 +551,6 @@ export default defineSchema({
   organizations: defineTable({
     orgId: v.string(),
     ownerUserId: v.string(),
-    clerkOrgId: v.optional(v.string()),
     name: v.string(),
     slug: v.string(),
     logoUrl: v.optional(v.string()),

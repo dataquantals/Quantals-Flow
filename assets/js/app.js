@@ -111,7 +111,17 @@
   }
 
   function buildBoardPath(id, template, title) {
-    var cleanId = String(id || 'new-collaborative-board').trim();
+    var activePathSlug = '';
+    try {
+      var segs = String(window.location.pathname || '').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+      if (segs[0] === 'app' && segs[1] && segs[1] !== 'board') {
+        activePathSlug = decodeURIComponent(segs[1]);
+      }
+    } catch (e) {}
+    var fallbackId = (typeof boardId !== 'undefined' && boardId && boardId !== 'new-collaborative-board')
+      ? boardId
+      : (activePathSlug || 'new-collaborative-board');
+    var cleanId = String(id || fallbackId).trim();
     var tpl = (template && KNOWN_TEMPLATES.indexOf(template) !== -1 && template !== 'project-planning') ? '/' + template : '';
 
     // Prefer the readable title so the address bar reads /app/data-quantals-plan.
@@ -3661,6 +3671,19 @@
       });
       if (boardId !== boardIdAtSend) return;
 
+      if (res.status === 401) {
+        boardDirty = true;
+        setSaveStatus('error');
+        try {
+          var meCheck = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+          if (meCheck.ok) {
+            saveQueued = true;
+            return;
+          }
+        } catch (err) {}
+        showToast('Session expired — please sign in again to sync your latest edits.');
+        return;
+      }
       if (res.status === 403) {
         pollBoardAccess();
         showToast('Read-only access: your changes were not saved.');
@@ -3783,7 +3806,10 @@
      so shared links survive a title change. */
   async function fetchBoardByAnyId(requestedId) {
     try {
-      var res = await fetch('/api/boards/' + encodeURIComponent(requestedId));
+      var res = await fetch('/api/boards/' + encodeURIComponent(requestedId), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
       if (res.ok) {
         var data = await res.json();
         if (data.board) return data.board;
@@ -3791,7 +3817,10 @@
     } catch (e) {}
 
     try {
-      var slugRes = await fetch('/api/boards?slug=' + encodeURIComponent(requestedId));
+      var slugRes = await fetch('/api/boards?slug=' + encodeURIComponent(requestedId), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
       if (slugRes.ok) {
         var slugData = await slugRes.json();
         if (slugData.board) return slugData.board;
@@ -3854,29 +3883,46 @@
   }
 
   function buildWsDropdownMenuHtml() {
-    var otherModules = enabledModules.filter(function (mod) {
-      return mod !== currentActiveModule;
+    var activeList = enabledModules.length ? enabledModules : [currentActiveModule || DEFAULT_WORKSPACE_MODULE];
+    var otherAvailable = PROJECT_MODULES.filter(function (mod) {
+      return activeList.indexOf(mod) === -1;
     });
-    var itemsHtml = '';
-    if (otherModules.length > 0) {
-      itemsHtml = enabledModules.map(function (mod) {
+
+    var itemsHtml = '<div class="topbar-ws-dropdown__section-label">Active Canvases</div>';
+    itemsHtml += activeList.map(function (mod) {
+      var meta = WORKSPACE_META[mod] || { label: mod, icon: '' };
+      var isAct = mod === currentActiveModule;
+      return '<div class="topbar-ws-dropdown__row">' +
+        '<button class="topbar-ws-dropdown__item' + (isAct ? ' is-active' : '') + '"' +
+          ' data-ws-module="' + mod + '" type="button" role="menuitem">' +
+          '<span class="topbar-ws-dropdown__icon" aria-hidden="true">' + meta.icon + '</span>' +
+          '<span>' + meta.label + '</span>' +
+          (isAct ? '<span class="topbar-ws-dropdown__item-check" aria-hidden="true">&#10003;</span>' : '') +
+        '</button>' +
+        (activeList.length > 1
+          ? '<button class="topbar-ws-dropdown__remove" data-remove-ws-module="' + mod + '" type="button" title="Remove ' + meta.label + ' from this board" aria-label="Remove ' + meta.label + '">&times;</button>'
+          : '') +
+      '</div>';
+    }).join('');
+
+    if (otherAvailable.length > 0) {
+      itemsHtml += '<div class="topbar-ws-dropdown__divider"></div>' +
+        '<div class="topbar-ws-dropdown__section-label">Switch / Add Canvas</div>';
+      itemsHtml += otherAvailable.map(function (mod) {
         var meta = WORKSPACE_META[mod] || { label: mod, icon: '' };
-        var isAct = mod === currentActiveModule;
         return '<div class="topbar-ws-dropdown__row">' +
-          '<button class="topbar-ws-dropdown__item' + (isAct ? ' is-active' : '') + '"' +
-            ' data-ws-module="' + mod + '" type="button" role="menuitem">' +
+          '<button class="topbar-ws-dropdown__item" data-ws-module="' + mod + '" type="button" role="menuitem">' +
             '<span class="topbar-ws-dropdown__icon" aria-hidden="true">' + meta.icon + '</span>' +
             '<span>' + meta.label + '</span>' +
-            (isAct ? '<span class="topbar-ws-dropdown__item-check" aria-hidden="true">&#10003;</span>' : '') +
           '</button>' +
-          '<button class="topbar-ws-dropdown__remove" data-remove-ws-module="' + mod + '" type="button" title="Remove ' + meta.label + ' from this board" aria-label="Remove ' + meta.label + '">&times;</button>' +
         '</div>';
-      }).join('') + '<div class="topbar-ws-dropdown__divider"></div>';
+      }).join('');
     }
-    itemsHtml +=
+
+    itemsHtml += '<div class="topbar-ws-dropdown__divider"></div>' +
       '<button class="topbar-ws-dropdown__item topbar-ws-dropdown__item--add" data-dropdown-add-ws="true" type="button" role="menuitem">' +
         '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' +
-        '<span>Add Workspace</span>' +
+        '<span>Add Workspace / Templates</span>' +
       '</button>' +
       '<div class="topbar-ws-dropdown__divider"></div>' +
       '<button class="topbar-ws-dropdown__item topbar-ws-dropdown__item--danger" data-dropdown-delete-ws="true" type="button" role="menuitem">' +
@@ -4021,20 +4067,22 @@
     }
   });
 
-  function renderAddWorkspaceGrid() {
+  function renderAddWorkspaceGrid(focusedMod) {
     var grid = document.getElementById('add-workspace-grid');
     if (!grid) return;
     var cardsHtml = PROJECT_MODULES.map(function (mod) {
       var meta = WORKSPACE_META[mod] || { label: mod, blurb: '', tint: '#eef2ff', ink: '#4262ff', icon: '' };
       var isAdded = enabledModules.indexOf(mod) !== -1;
       var isCurrent = mod === currentActiveModule;
+      var isFocused = focusedMod && String(focusedMod).toLowerCase() === mod;
+      var badgeClass = isCurrent ? 'qf-ws-badge qf-ws-badge--active' : (isAdded ? 'qf-ws-badge qf-ws-badge--added' : 'qf-ws-badge qf-ws-badge--add');
       var badgeText = isCurrent ? 'Active' : (isAdded ? 'Added' : '+ Add');
-      return '<button class="add-ws-card' + (isAdded ? ' is-added' : '') + '" data-add-ws-module="' + mod + '" type="button">' +
+      return '<button class="add-ws-card' + (isAdded ? ' is-added' : '') + (isFocused ? ' is-focused' : '') + '" data-add-ws-module="' + mod + '" type="button">' +
         '<span class="template-pick-card__icon" style="background:' + meta.tint + '; color:' + meta.ink + ';" aria-hidden="true">' + meta.icon + '</span>' +
         '<span class="template-pick-card__content">' +
           '<span class="template-pick-card__top">' +
             '<strong>' + meta.label + '</strong>' +
-            '<span class="add-ws-card__badge">' + badgeText + '</span>' +
+            '<span class="add-ws-card__badge ' + badgeClass + '">' + badgeText + '</span>' +
           '</span>' +
           '<small>' + meta.blurb + '</small>' +
         '</span>' +
@@ -4049,7 +4097,7 @@
         '<span class="template-pick-card__content">' +
           '<span class="template-pick-card__top">' +
             '<strong>Templates</strong>' +
-            '<span class="add-ws-card__badge">Library</span>' +
+            '<span class="add-ws-card__badge qf-ws-badge qf-ws-badge--library">Library</span>' +
           '</span>' +
           '<small>Insert structural frameworks &amp; starter layouts onto the canvas</small>' +
         '</span>' +
@@ -4065,6 +4113,18 @@
     ensureModuleEnabled(normalized);
     renderSideNavWorkspaces();
     switchWorkspaceModule(normalized, true);
+    if (boardId) {
+      fetch('/api/boards/' + encodeURIComponent(boardId) + '/modules', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          addModule: normalized,
+          activeModule: normalized,
+          enabledModules: enabledModules
+        })
+      }).catch(function () {});
+    }
     if (!already) {
       var meta = WORKSPACE_META[normalized];
       showToast('Added ' + (meta ? meta.label : normalized) + ' to this workspace');
@@ -4159,10 +4219,15 @@
     currentActiveModule = normalized;
     savedActiveModule = normalized; // an explicit switch is what the board remembers
     ensureModuleEnabled(currentActiveModule);
+    if (!boardModules || typeof boardModules !== 'object') boardModules = {};
+    if (!boardModules[currentActiveModule] || typeof boardModules[currentActiveModule] !== 'object') {
+      boardModules[currentActiveModule] = { version: 2, items: [], connectors: [], paths: [] };
+    }
     syncWorkspaceSwitcherUI(currentActiveModule);
 
-    var currentTitle = titleInput ? titleInput.value.trim() : 'Project Workspace';
-    var nextPath = buildBoardPath(boardId, '', currentTitle);
+    var liveTitle = titleInput ? titleInput.value.trim() : '';
+    var currentTitle = liveTitle || 'Project Workspace';
+    var nextPath = buildBoardPath(boardId, '', liveTitle);
     var nextUrl = nextPath + '?module=' + encodeURIComponent(currentActiveModule);
     try {
       if (pushHistoryEntry !== false && window.history && window.history.pushState) {
@@ -4172,50 +4237,68 @@
       }
     } catch (e) {}
 
-    if (currentActiveModule === 'project-planning') {
-      if (window.WhiteboardSuite) window.WhiteboardSuite.close();
-      starterDismissedByUser = true;
-      syncEmptyBoardStarter();
-      if (window.ProjectPlanningSuite) {
-        window.ProjectPlanningSuite.open(boardId, currentTitle || 'Project Planning Workspace');
-      }
-    } else if (currentActiveModule === 'whiteboard' && openWhiteboardSuiteForCurrentBoard(currentTitle || 'Visual Strategy Workspace')) {
-      // Mounted Whiteboarding Visual Workspace
-    } else {
-      if (window.WhiteboardSuite) window.WhiteboardSuite.close();
-      if (window.ProjectPlanningSuite) {
-        window.ProjectPlanningSuite.close();
-      }
-      clearCanvasElementsOnly();
-      var savedModState = boardModules[currentActiveModule];
-      if (
-        savedModState &&
-        Array.isArray(savedModState.items) &&
-        (savedModState.items.length > 0 || (Array.isArray(savedModState.paths) && savedModState.paths.length > 0))
-      ) {
-        restoreBoardState(savedModState);
+    try {
+      if (currentActiveModule === 'project-planning') {
+        if (window.WhiteboardSuite) window.WhiteboardSuite.close();
         starterDismissedByUser = true;
         syncEmptyBoardStarter();
-      } else if (
-        loadedStateRef &&
-        (loadedStateRef.activeModule || '') === currentActiveModule &&
-        Array.isArray(loadedStateRef.items) &&
-        (loadedStateRef.items.length > 0 || (Array.isArray(loadedStateRef.paths) && loadedStateRef.paths.length > 0))
-      ) {
-        // Canvas lived at the top level (older save shape): restore it rather
-        // than stamping a fresh template over the board's original content.
-        restoreBoardState(loadedStateRef);
-        starterDismissedByUser = true;
-        syncEmptyBoardStarter();
+        if (window.ProjectPlanningSuite) {
+          window.ProjectPlanningSuite.open(boardId, currentTitle || 'Project Planning Workspace');
+        }
+      } else if (currentActiveModule === 'whiteboard' && openWhiteboardSuiteForCurrentBoard(currentTitle || 'Visual Strategy Workspace')) {
+        // Mounted Whiteboarding Visual Workspace
       } else {
-        insertTemplateByType(currentActiveModule, 180, 110);
+        if (window.WhiteboardSuite) window.WhiteboardSuite.close();
+        if (window.ProjectPlanningSuite) {
+          window.ProjectPlanningSuite.close();
+        }
+        clearCanvasElementsOnly();
+        var savedModState = boardModules[currentActiveModule] || { version: 2, items: [], connectors: [], paths: [] };
+        var modItems = Array.isArray(savedModState.items) ? savedModState.items : [];
+        var modPaths = Array.isArray(savedModState.paths) ? savedModState.paths : [];
+        if (modItems.length > 0 || modPaths.length > 0) {
+          restoreBoardState({
+            version: savedModState.version || 2,
+            items: modItems,
+            connectors: Array.isArray(savedModState.connectors) ? savedModState.connectors : [],
+            paths: modPaths
+          });
+          starterDismissedByUser = true;
+          syncEmptyBoardStarter();
+        } else if (
+          loadedStateRef &&
+          (loadedStateRef.activeModule || '') === currentActiveModule &&
+          Array.isArray(loadedStateRef.items) &&
+          (loadedStateRef.items.length > 0 || (Array.isArray(loadedStateRef.paths) && loadedStateRef.paths.length > 0))
+        ) {
+          // Canvas lived at the top level (older save shape): restore it rather
+          // than stamping a fresh template over the board's original content.
+          restoreBoardState({
+            version: loadedStateRef.version || 2,
+            items: loadedStateRef.items || [],
+            connectors: Array.isArray(loadedStateRef.connectors) ? loadedStateRef.connectors : [],
+            paths: Array.isArray(loadedStateRef.paths) ? loadedStateRef.paths : []
+          });
+          starterDismissedByUser = true;
+          syncEmptyBoardStarter();
+        } else {
+          insertTemplateByType(currentActiveModule, 180, 110);
+        }
       }
+    } catch (switchErr) {
+      console.error('[QuantalFlow] Safe fallback during module switch to ' + currentActiveModule + ':', switchErr);
+      try {
+        clearCanvasElementsOnly();
+        insertTemplateByType(currentActiveModule, 180, 110);
+      } catch (e2) {}
     }
 
     scheduleSave();
   }
 
   document.addEventListener('click', function (e) {
+    // Ignore clicks already handled inside the topbar workspace dropdown menu
+    if (topbarWsMenu && topbarWsMenu.contains(e.target)) return;
     var wsBtn = e.target.closest('[data-ws-module]');
     if (!wsBtn) return;
     e.preventDefault();
@@ -4224,6 +4307,18 @@
       switchWorkspaceModule(targetMod, true);
     }
   });
+
+  // Activity-gated session keepalive: while the user is actively working on the
+  // canvas, periodically touch /api/auth/me so rolling server sessions never drop mid-task.
+  var lastCanvasInteractionAt = Date.now();
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (evName) {
+    window.addEventListener(evName, function () { lastCanvasInteractionAt = Date.now(); }, { passive: true });
+  });
+  setInterval(function () {
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() - lastCanvasInteractionAt > 10 * 60 * 1000) return;
+    fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
+  }, 5 * 60 * 1000);
 
   async function loadBoardFromServer() {
     var myLoadSeq = ++loadBoardSeq;
@@ -4469,7 +4564,7 @@
 
   /* Client-Side SPA Navigation & Browser History Support (popstate) */
   function navigateToBoardRoute(targetBoardId, targetModule, pushHistoryEntry) {
-    var nextId = targetBoardId || 'new-collaborative-board';
+    var nextId = targetBoardId || boardId || 'new-collaborative-board';
     // No explicit module (e.g. a history entry saved before one existed):
     // keep the board's own module instead of forcing the planning default,
     // which would persist a module flip on the next save.
@@ -4972,9 +5067,13 @@
   }
 
   async function pollBoardAccess() {
-    if (!boardId) return;
+    if (!boardId || isHydratingBoard || boardId === 'new-collaborative-board') return;
     try {
       var res = await fetch('/api/boards/' + encodeURIComponent(boardId) + '/access', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        // Ignore transient 401 on background access poll; never kick the user out mid-work.
+        return;
+      }
       if (res.status === 403) {
         var errData = await res.json().catch(function () { return {}; });
         if (errData && errData.revoked) {

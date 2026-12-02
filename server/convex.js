@@ -1074,7 +1074,6 @@ export function syncOrgToConvex(ownerUserId, org) {
   return convexMutation('orgs:upsertOrganization', {
     userId: String(ownerUserId),
     orgId: String(org.id),
-    clerkOrgId: org.clerkOrgId ? String(org.clerkOrgId) : undefined,
     name: String(org.name || ''),
     slug: String(org.slug || ''),
     logoUrl: org.logoUrl ? String(org.logoUrl) : undefined,

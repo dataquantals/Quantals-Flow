@@ -153,7 +153,7 @@
         .then(function (res) {
           if (res && res.convexSynced) {
             localDirty = false;
-            setSyncBadge('ok', 'Synced with Convex');
+            setSyncBadge('ok', 'Synced');
             if (window.QFSyncStatus && !keepalive) window.QFSyncStatus.set('saved');
           } else {
             setSyncBadge('err', 'Convex sync pending');
@@ -217,7 +217,7 @@
               } else {
                 pushToConvex(false);
               }
-              setSyncBadge('ok', 'Synced with Convex');
+              setSyncBadge('ok', 'Synced');
             }
             return;
           }
@@ -229,7 +229,7 @@
             localDirty = false;
             try { localStorage.setItem(crmStorageKey(), JSON.stringify({ data: db, updatedAt: localUpdatedAt, dirty: false })); } catch (e) {}
             render();
-            setSyncBadge('ok', 'Synced with Convex');
+            setSyncBadge('ok', 'Synced');
           } else {
             pushToConvex(false);
           }

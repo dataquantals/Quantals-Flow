@@ -400,29 +400,16 @@ test('new collaborative board starts empty; templates live in the template libra
   assert.ok(ppJsText.includes('Change Management Request Pipeline'), 'expected Change Management workflow');
 });
 
-test('Clerk auth sync, auth config, and Convex status endpoints work and convex source is blocked from static serving', async () => {
+test('Convex Auth 2.0 config and status endpoints work and convex source is blocked from static serving', async () => {
   const cfgRes = await fetch(base + '/api/auth/config');
   assert.equal(cfgRes.status, 200);
   const cfg = await cfgRes.json();
+  assert.equal(cfg.authProvider, 'convex-auth-2.0');
+  assert.equal(cfg.googleEnabled, true);
+  assert.equal(cfg.passkeyEnabled, true);
   assert.equal(cfg.convexCloudUrl, 'https://agreeable-starfish-202.convex.cloud');
   assert.equal(cfg.convexSiteUrl, 'https://agreeable-starfish-202.convex.site');
-  assert.equal(cfg.clerkSecretKey, undefined, 'secret key must never be exposed');
   assert.equal(cfg.convexDeployKey, undefined, 'deploy key must never be exposed');
-
-  const syncRes = await post('/api/auth/clerk-sync', {
-    email: `clerk-user-${Date.now()}@example.com`,
-    name: 'Clerk Synced User',
-    clerkId: 'user_clerk_test_123'
-  });
-  assert.equal(syncRes.status, 200);
-  const syncBody = await syncRes.json();
-  assert.equal(syncBody.provider, 'clerk');
-  assert.equal(syncBody.user.name, 'Clerk Synced User');
-  const clerkSid = sidFrom(syncRes);
-  assert.ok(clerkSid, 'expected session cookie from Clerk sync');
-
-  const meRes = await fetch(base + '/api/auth/me', { headers: { cookie: clerkSid } });
-  assert.equal(meRes.status, 200);
 
   const convexBlocked = await fetch(base + '/convex/schema.js');
   assert.ok(convexBlocked.status >= 400, '/convex/schema.js must not be served statically');

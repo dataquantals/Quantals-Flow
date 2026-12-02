@@ -57,6 +57,329 @@
     'leaf'
   ];
 
+  var WORKSPACE_MODULE_CATALOG = [
+    {
+      key: 'whiteboard',
+      label: 'Whiteboarding',
+      blurb: 'Infinite visual canvas for diagrams, stickies, wireframes, and collaboration',
+      tint: '#eef2ff',
+      ink: '#4262ff',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m7.5 12.5 2.5-2.5 2 2 4-4"/></svg>'
+    },
+    {
+      key: 'project-planning',
+      label: 'Project Planning',
+      blurb: 'Interactive Gantt & Milestones, Kanban, WBS Tree, Timesheets, and RAID Log',
+      tint: '#f1f5f9',
+      ink: '#0f172a',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h4M8 17h8"/></svg>'
+    },
+    {
+      key: 'mindmap',
+      label: 'Mind Map',
+      blurb: 'Central idea with branching concept nodes and AI expansion',
+      tint: '#eef2ff',
+      ink: '#4f46e5',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M9.5 10.5 6.5 7.5M14.5 10.5l3-3M9.5 13.5l-3 3M14.5 13.5l3 3"/></svg>'
+    },
+    {
+      key: 'kanban',
+      label: 'Kanban Board',
+      blurb: 'Structured To Do, In Progress, and Done workflow lanes',
+      tint: '#fff7ed',
+      ink: '#ea580c',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="6" height="14" x="4" y="5" rx="1"/><rect width="6" height="10" x="14" y="5" rx="1"/></svg>'
+    },
+    {
+      key: 'perspective',
+      label: 'Perspective',
+      blurb: 'Multi-angle strategy matrices, SWOT, and decision frameworks',
+      tint: '#f5f3ff',
+      ink: '#7c3aed',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>'
+    },
+    {
+      key: 'brainstorm',
+      label: 'Brainstorm',
+      blurb: 'Rapid ideation sticky clusters, voting, and theme synthesis',
+      tint: '#fef9c3',
+      ink: '#ca8a04',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z"/></svg>'
+    },
+    {
+      key: 'docs',
+      label: 'Document Generation',
+      blurb: 'Structured specs, proposals, and AI-assisted canvas documents',
+      tint: '#ecfdf5',
+      ink: '#059669',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
+    },
+    {
+      key: 'leaf',
+      label: 'Leaf',
+      blurb: 'Collaborative knowledge pages linked directly to your project workspace',
+      tint: '#ecfdf5',
+      ink: '#15803d',
+      icon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>'
+    }
+  ];
+
+  var LABEL_TO_MODULE_KEY = {
+    'whiteboarding': 'whiteboard',
+    'project planning': 'project-planning',
+    'mind map': 'mindmap',
+    'kanban board': 'kanban',
+    'perspective': 'perspective',
+    'brainstorm': 'brainstorm',
+    'document generation': 'docs',
+    'leaf': 'leaf'
+  };
+
+  function resolveModuleKeyFromLink(linkEl) {
+    if (!linkEl) return 'whiteboard';
+    var fw = (linkEl.getAttribute('data-create-framework') || '').trim().toLowerCase();
+    if (fw) {
+      if (fw === 'document-generation' || fw === 'doc-gen' || fw === 'document') return 'docs';
+      if (fw === 'whiteboarding') return 'whiteboard';
+      if (fw === 'mind-map') return 'mindmap';
+      return fw;
+    }
+    var txt = (linkEl.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return LABEL_TO_MODULE_KEY[txt] || 'whiteboard';
+  }
+
+  /* ---- Global "Add Workspace & Templates" Modal (Convex-synced across all workspace pages) ---- */
+  var wsModalState = {
+    project: null,
+    enabledModules: ['whiteboard', 'project-planning', 'mindmap', 'perspective', 'brainstorm', 'leaf'],
+    activeModule: 'whiteboard',
+    focusedModule: null,
+    busy: false
+  };
+
+  function ensureGlobalAddWorkspaceModal() {
+    var backdrop = document.getElementById('qf-global-add-workspace-modal');
+    if (backdrop) return backdrop;
+
+    backdrop = document.createElement('div');
+    backdrop.id = 'qf-global-add-workspace-modal';
+    backdrop.className = 'qf-ws-modal-backdrop';
+    backdrop.hidden = true;
+    backdrop.innerHTML =
+      '<div class="qf-ws-modal" role="dialog" aria-modal="true" aria-labelledby="qf-ws-modal-heading">' +
+        '<button class="qf-ws-modal__close" id="qf-ws-modal-close" type="button" aria-label="Close modal">&times;</button>' +
+        '<h3 class="qf-ws-modal__title" id="qf-ws-modal-heading">Add Workspace &amp; Templates</h3>' +
+        '<p class="qf-ws-modal__sub">Add or switch to a workspace module in this project, or insert a starter template:</p>' +
+        '<div class="qf-ws-modal__project-pill" id="qf-ws-modal-project-pill">Syncing active project…</div>' +
+        '<div class="qf-ws-modal__grid" id="qf-ws-modal-grid"></div>' +
+        '<div class="qf-ws-modal__foot">' +
+          '<button class="btn btn--ghost" id="qf-ws-modal-browse-templates" type="button" style="display:inline-flex;align-items:center;gap:7px;">' +
+            '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>' +
+            '<span>Browse All Canvas Templates&hellip;</span>' +
+          '</button>' +
+          '<button class="btn btn--ghost" id="qf-ws-modal-cancel" type="button">Close</button>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(backdrop);
+
+    function closeModal() {
+      backdrop.classList.remove('is-open');
+      setTimeout(function () {
+        if (!backdrop.classList.contains('is-open')) backdrop.hidden = true;
+      }, 170);
+    }
+
+    backdrop.querySelector('#qf-ws-modal-close').addEventListener('click', closeModal);
+    backdrop.querySelector('#qf-ws-modal-cancel').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', function (e) {
+      if (e.target === backdrop) closeModal();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !backdrop.hidden) closeModal();
+    });
+
+    backdrop.querySelector('#qf-ws-modal-browse-templates').addEventListener('click', function () {
+      closeModal();
+      window.location.href = '/resources/templates/';
+    });
+
+    backdrop.querySelector('#qf-ws-modal-grid').addEventListener('click', function (e) {
+      var tplBtn = e.target.closest('[data-qf-open-templates]');
+      if (tplBtn) {
+        closeModal();
+        window.location.href = '/resources/templates/';
+        return;
+      }
+      var card = e.target.closest('[data-qf-ws-module]');
+      if (!card || wsModalState.busy) return;
+      var modKey = card.getAttribute('data-qf-ws-module');
+      handleGlobalWorkspaceModuleAction(modKey, card, closeModal);
+    });
+
+    return backdrop;
+  }
+
+  function renderGlobalAddWorkspaceCards() {
+    var grid = document.getElementById('qf-ws-modal-grid');
+    var pill = document.getElementById('qf-ws-modal-project-pill');
+    if (!grid) return;
+
+    if (pill) {
+      pill.textContent = wsModalState.project && wsModalState.project.title
+        ? ('Project: ' + wsModalState.project.title)
+        : 'Current Project Workspace';
+    }
+
+    var cardsHtml = WORKSPACE_MODULE_CATALOG.map(function (meta) {
+      var isCurrent = wsModalState.activeModule === meta.key;
+      var isAdded = isCurrent || wsModalState.enabledModules.indexOf(meta.key) !== -1;
+      var isFocused = wsModalState.focusedModule === meta.key;
+      var badgeClass = isCurrent
+        ? 'qf-ws-badge qf-ws-badge--active'
+        : (isAdded ? 'qf-ws-badge qf-ws-badge--added' : 'qf-ws-badge qf-ws-badge--add');
+      var badgeText = isCurrent ? 'Active' : (isAdded ? 'Added' : '+ Add');
+
+      return '<button class="qf-ws-modal__card' + (isFocused ? ' is-focused' : '') + '" data-qf-ws-module="' + meta.key + '" type="button">' +
+        '<span class="qf-ws-modal__icon" style="background:' + meta.tint + ';color:' + meta.ink + ';" aria-hidden="true">' + meta.icon + '</span>' +
+        '<span class="qf-ws-modal__body">' +
+          '<span class="qf-ws-modal__top">' +
+            '<strong>' + meta.label + '</strong>' +
+            '<span class="' + badgeClass + '">' + badgeText + '</span>' +
+          '</span>' +
+          '<small>' + meta.blurb + '</small>' +
+        '</span>' +
+      '</button>';
+    }).join('');
+
+    cardsHtml +=
+      '<button class="qf-ws-modal__card" data-qf-open-templates="true" type="button">' +
+        '<span class="qf-ws-modal__icon" style="background:#f1f5f9;color:#475569;" aria-hidden="true">' +
+          '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>' +
+        '</span>' +
+        '<span class="qf-ws-modal__body">' +
+          '<span class="qf-ws-modal__top">' +
+            '<strong>Templates</strong>' +
+            '<span class="qf-ws-badge qf-ws-badge--library">Library</span>' +
+          '</span>' +
+          '<small>Insert structural frameworks &amp; starter layouts onto the canvas</small>' +
+        '</span>' +
+      '</button>';
+
+    grid.innerHTML = cardsHtml;
+
+    if (wsModalState.focusedModule) {
+      var focusedEl = grid.querySelector('[data-qf-ws-module="' + wsModalState.focusedModule + '"]');
+      if (focusedEl && typeof focusedEl.scrollIntoView === 'function') {
+        focusedEl.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  async function hydrateActiveProjectForModal() {
+    try {
+      var res = await fetch('/api/boards', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      var data = await res.json();
+      var boards = Array.isArray(data.boards) ? data.boards : [];
+      if (!boards.length) return;
+      var latest = boards[0];
+      wsModalState.project = latest;
+      wsModalState.activeModule = latest.activeModule || 'whiteboard';
+      wsModalState.enabledModules = Array.isArray(latest.enabledModules) && latest.enabledModules.length
+        ? latest.enabledModules.slice()
+        : [wsModalState.activeModule];
+      renderGlobalAddWorkspaceCards();
+    } catch (err) {}
+  }
+
+  async function handleGlobalWorkspaceModuleAction(modKey, cardEl, closeModal) {
+    wsModalState.busy = true;
+    if (cardEl) cardEl.classList.add('is-busy');
+    try {
+      var targetBoard = wsModalState.project;
+      if (!targetBoard || !targetBoard.id) {
+        var meta = WORKSPACE_MODULE_CATALOG.find(function (m) { return m.key === modKey; }) || { label: 'Project Workspace' };
+        var createRes = await fetch('/api/boards', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: meta.label + ' Workspace',
+            category: 'Strategy & Planning',
+            state: {
+              version: 2,
+              items: [],
+              connectors: [],
+              paths: [],
+              enabledModules: [modKey],
+              activeModule: modKey,
+              workspaceMode: modKey === 'project-planning' ? 'project-planning' : 'canvas'
+            }
+          })
+        });
+        if (createRes.ok) {
+          var createdData = await createRes.json();
+          targetBoard = createdData.board || null;
+          wsModalState.project = targetBoard;
+        }
+      } else {
+        var modRes = await fetch('/api/boards/' + encodeURIComponent(targetBoard.id) + '/modules', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            addModule: modKey,
+            activeModule: modKey,
+            enabledModules: wsModalState.enabledModules
+          })
+        });
+        if (modRes.ok) {
+          var modData = await modRes.json();
+          if (Array.isArray(modData.enabledModules)) wsModalState.enabledModules = modData.enabledModules;
+          wsModalState.activeModule = modData.activeModule || modKey;
+        }
+      }
+
+      if (wsModalState.enabledModules.indexOf(modKey) === -1) {
+        wsModalState.enabledModules.push(modKey);
+      }
+      wsModalState.activeModule = modKey;
+      renderGlobalAddWorkspaceCards();
+
+      var boardId = targetBoard && targetBoard.id ? targetBoard.id : '';
+      var boardTitle = targetBoard && targetBoard.title ? targetBoard.title : 'Project Workspace';
+      closeModal();
+
+      if (modKey === 'leaf') {
+        window.location.href = '/dashboard/leaf/' +
+          (boardId ? ('?board=' + encodeURIComponent(boardId) + '&title=' + encodeURIComponent(boardTitle)) : '');
+        return;
+      }
+      if (boardId) {
+        window.location.href = '/app/?board=' + encodeURIComponent(boardId) + '&module=' + encodeURIComponent(modKey);
+      } else {
+        window.location.href = '/app/?module=' + encodeURIComponent(modKey);
+      }
+    } finally {
+      wsModalState.busy = false;
+      if (cardEl) cardEl.classList.remove('is-busy');
+    }
+  }
+
+  function openGlobalAddWorkspaceModal(focusedMod) {
+    wsModalState.focusedModule = focusedMod || null;
+    var backdrop = ensureGlobalAddWorkspaceModal();
+    renderGlobalAddWorkspaceCards();
+    backdrop.hidden = false;
+    requestAnimationFrame(function () {
+      backdrop.classList.add('is-open');
+    });
+    hydrateActiveProjectForModal();
+  }
+
+  window.QFOpenAddWorkspaceModal = openGlobalAddWorkspaceModal;
+
   function initWorkspacesDropdown(sidebar) {
     if (!sidebar) return;
     // Unify duplicate "Team Members" (/dashboard/team/) into "People & Teams" (/dashboard/people/)
@@ -135,6 +458,14 @@
     childLinks.forEach(function (link) {
       link.classList.add('dash-nav-group__child');
       if (link.classList.contains('is-active')) hasActiveChild = true;
+      var modKey = resolveModuleKeyFromLink(link);
+      link.setAttribute('data-ws-modal-module', modKey);
+      link.addEventListener('click', function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openGlobalAddWorkspaceModal(modKey);
+      }, true);
       list.appendChild(link);
     });
 
@@ -188,9 +519,10 @@
       item.addEventListener('click', function (e) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
         e.preventDefault();
+        e.stopImmediatePropagation();
         hidePopover(true);
-        origLink.click();
-      });
+        openGlobalAddWorkspaceModal(resolveModuleKeyFromLink(origLink));
+      }, true);
 
       popList.appendChild(item);
       popoverPairs.push({ orig: origLink, item: item });
@@ -436,7 +768,6 @@
               if (k.indexOf('quantalflow_') === 0) localStorage.removeItem(k);
             });
             sessionStorage.clear();
-            if (window.Clerk && window.Clerk.signOut) await window.Clerk.signOut();
             await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
           } catch (e) {}
           window.location.replace('/login/?logged_out=1');

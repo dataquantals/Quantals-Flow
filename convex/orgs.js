@@ -92,7 +92,6 @@ export const upsertOrganization = mutation({
     secret: v.string(),
     userId: v.string(),
     orgId: v.string(),
-    clerkOrgId: v.optional(v.string()),
     name: v.string(),
     slug: v.string(),
     logoUrl: v.optional(v.string()),
@@ -121,7 +120,6 @@ export const upsertOrganization = mutation({
     const doc = {
       orgId: args.orgId,
       ownerUserId: existing ? existing.ownerUserId : userId,
-      clerkOrgId: args.clerkOrgId,
       name: args.name,
       slug: args.slug,
       logoUrl: args.logoUrl,

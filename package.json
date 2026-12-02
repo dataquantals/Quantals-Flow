@@ -22,7 +22,8 @@
     "test": "node --test server/tests/*.test.js"
   },
   "dependencies": {
-    "convex": "^1.46.0",
+    "@convex-dev/auth": "^2.1.0",
+    "convex": "^1.51.0",
     "redis": "^6.4.0",
     "redis-om": "^0.4.7"
   }

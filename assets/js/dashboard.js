@@ -811,9 +811,6 @@
             if (k.indexOf('quantalflow_') === 0) localStorage.removeItem(k);
           });
           sessionStorage.clear();
-          if (window.Clerk && window.Clerk.signOut) {
-            await window.Clerk.signOut();
-          }
           await fetch('/api/auth/logout', {
             method: 'POST',
             credentials: 'same-origin'

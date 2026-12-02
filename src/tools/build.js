@@ -101,7 +101,7 @@ const ASSETS = [
   '/assets/js/people.js',
   '/assets/js/memory.js',
   '/assets/js/templates.js',
-  '/assets/js/clerk-auth-bridge.js',
+  '/assets/js/convex-auth-bridge.js',
   '/assets/js/dash-shell.js',
   '/assets/img/logo.png',
   '/assets/img/hero-header.jpg',

@@ -102,37 +102,41 @@ export function parseCookies(req) {
 }
 
 /**
- * Build the session cookie as a strict, non-persistent (browser-session) cookie.
+ * Build the session cookie with persistent Max-Age matching the server session TTL.
  *
  * - HttpOnly: client JS (document.cookie) can never read or tamper with it.
- * - SameSite=Strict: blocks cross-site CSRF entirely. (No third-party OAuth
- *   callback redirects exist in this codebase, so Strict is safe; a Lax
- *   fallback would only be needed if a cross-site POST-back redirect were added.)
- * - Secure (production only): HTTPS-only transmission in production. Local
- *   http://localhost development keeps working because NODE_ENV !== production.
- * - NO Max-Age / Expires: a true session cookie. The browser purges it the
- *   moment the tab/window closes, and the server enforces its own 10-minute
- *   idle timeout regardless of what the browser does.
+ * - SameSite=Lax: blocks cross-site CSRF on state-changing requests while
+ *   preserving the session across OAuth redirects and external deep links.
+ * - Secure (production only): HTTPS-only transmission in production.
+ * - Max-Age: keeps the session alive across mobile OS tab suspension and
+ *   browser restarts up to config.session.ttlMs (7 days).
  */
 export function buildSessionCookie(token) {
+  const maxAgeSec = Math.max(3600, Math.floor((config.session.ttlMs || 7 * 24 * 60 * 60 * 1000) / 1000));
   const parts = [
     `${config.session.cookie}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Strict'
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`
   ];
   if (config.isProduction) parts.push('Secure');
   return parts.join('; ');
 }
 
 /**
- * Clear the session cookie. Max-Age=0 (or an Expires in the past) is required
- * here — this is the one legitimate exception to "no Max-Age", because a
- * session cookie with no expiry cannot be programmatically removed by the
- * browser; we must force-expire it on logout / idle expiry.
+ * Clear the session cookie on explicit logout or confirmed invalid/expired token.
  */
 export function buildClearCookie() {
-  return `${config.session.cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+  const parts = [
+    `${config.session.cookie}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (config.isProduction) parts.push('Secure');
+  return parts.join('; ');
 }
 
 const MIME = {

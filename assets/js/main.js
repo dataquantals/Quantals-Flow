@@ -632,9 +632,7 @@
     });
   }
 
-  /* ---------- Clerk & Auth Controls + SSO buttons ---------- */
-  var authConfigCache = null;
-
+  /* ---------- Convex Auth 2.0 Header Controls ---------- */
   function renderSignedInHeader(user) {
     $$('[data-auth-signed-out]').forEach(function (el) { el.hidden = true; });
     $$('[data-auth-signed-in]').forEach(function (el) { el.hidden = false; });
@@ -665,7 +663,6 @@
       btn.addEventListener('click', async function () {
         btn.disabled = true;
         try {
-          if (window.Clerk && window.Clerk.signOut) await window.Clerk.signOut();
           await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
         } catch (e) {}
         window.location.href = '/login/';
@@ -685,104 +682,15 @@
     }
   }
 
-  function loadClerkSdk(publishableKey) {
-    if (!publishableKey || window.Clerk) return Promise.resolve(window.Clerk || null);
-    return new Promise(function (resolve) {
-      var script = document.createElement('script');
-      script.async = true;
-      script.crossOrigin = 'anonymous';
-      script.setAttribute('data-clerk-publishable-key', publishableKey);
-      script.src = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
-      script.onload = function () {
-        if (window.Clerk && typeof window.Clerk.load === 'function') {
-          window.Clerk.load({
-            signInUrl: '/login/',
-            signUpUrl: '/get-started/',
-            afterSignInUrl: '/dashboard/',
-            afterSignUpUrl: '/onboarding/'
-          }).then(function () { resolve(window.Clerk); }).catch(function () { resolve(null); });
-        } else {
-          resolve(null);
-        }
-      };
-      script.onerror = function () { resolve(null); };
-      document.head.appendChild(script);
-    });
-  }
-
-  function syncClerkUserToServer(clerkUser) {
-    if (!clerkUser) return Promise.resolve(null);
-    // The server no longer trusts an email from the browser. It needs Clerk's
-    // signed session token, which it verifies before creating a session.
-    var clerk = window.Clerk;
-    if (!clerk || !clerk.session || typeof clerk.session.getToken !== 'function') return Promise.resolve(null);
-    return clerk.session.getToken().then(function (token) {
-      if (!token) return null;
-      return fetch('/api/auth/clerk-sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ token: token })
-      }).then(function (r) { return r.ok ? r.json() : null; });
-    }).catch(function () { return null; });
-  }
-
-  // Check current session & Clerk config
-  Promise.all([
-    fetch('/api/auth/me', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-    fetch('/api/auth/config', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
-  ]).then(function (results) {
-    var meData = results[0];
-    authConfigCache = results[1] || {};
-    if (meData && meData.user) {
-      renderSignedInHeader(meData.user);
-    }
-    if (authConfigCache.clerkPublishableKey) {
-      loadClerkSdk(authConfigCache.clerkPublishableKey).then(function (clerk) {
-        if (!clerk) return;
-        if (clerk.user) {
-          var userBtnMount = document.getElementById('header-user-button');
-          if (userBtnMount && typeof clerk.mountUserButton === 'function') {
-            userBtnMount.innerHTML = '';
-            clerk.mountUserButton(userBtnMount);
-          }
-          if (!meData || !meData.user) {
-            syncClerkUserToServer(clerk.user).then(function (synced) {
-              if (synced && synced.user) renderSignedInHeader(synced.user);
-            });
-          }
-        }
-      });
-    }
-  });
-
-  $$('[data-sso]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var provider = btn.getAttribute('data-sso') || 'google';
-      var cb = window.location.origin + '/login/?clerk_callback=1';
-      var startOAuth = function (clerk) {
-        if (!clerk || !clerk.client || !clerk.client.signIn) return;
-        var strategy = provider === 'microsoft' ? 'oauth_microsoft' : 'oauth_google';
-        clerk.client.signIn.authenticateWithRedirect({
-          strategy: strategy,
-          redirectUrl: cb,
-          redirectUrlComplete: cb
-        }).catch(function () {});
-      };
-      if (window.Clerk && window.Clerk.client) {
-        startOAuth(window.Clerk);
-        return;
+  // Check current session
+  fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (meData) {
+      if (meData && meData.user) {
+        renderSignedInHeader(meData.user);
       }
-      if (authConfigCache && authConfigCache.clerkPublishableKey) {
-        loadClerkSdk(authConfigCache.clerkPublishableKey).then(startOAuth);
-        return;
-      }
-      showMessage(
-        document.getElementById('login-msg'),
-        'SSO (' + provider.toUpperCase() + ') requires Clerk configuration — please sign in with email and password below.'
-      );
-    });
-  });
+    })
+    .catch(function () {});
 
 
   })();

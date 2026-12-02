@@ -209,7 +209,7 @@
     var nativeFetch = global.fetch.bind(global);
     var AUTH_ENDPOINTS = [
       '/api/auth/login', '/api/auth/register', '/api/auth/me',
-      '/api/auth/config', '/api/auth/clerk-sync'
+      '/api/auth/config', '/api/auth/convex-sync'
     ];
     var REDIRECTING_KEY = 'quantalflow_redirecting';
 

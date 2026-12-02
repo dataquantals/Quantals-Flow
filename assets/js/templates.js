@@ -1320,7 +1320,7 @@
   function hydrateTopUser() {
     var nameEl = document.getElementById('dash-profile-name');
     var initEl = document.getElementById('dash-initial');
-    var mountEl = document.getElementById('clerk-user-mount');
+    var mountEl = document.getElementById('auth-user-mount');
 
     function applyUser(u) {
       if (!u) {

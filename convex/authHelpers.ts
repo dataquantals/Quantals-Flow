@@ -1,22 +1,14 @@
-import { ConvexError } from 'convex/values';
+import { ConvexError } from "convex/values";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import type { QueryCtx, MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 
 /**
- * Access control for every public Convex function.
+ * Canonical Row-Level Security (RLS) access control for Convex functions.
  *
- * Why this is not `ctx.auth.getUserIdentity()`: the browser never talks to
- * Convex. Only the QuantalFlow Node server does, and its sessions are its own
- * HttpOnly cookies, not Convex JWTs, so `getUserIdentity()` is always null here.
- *
- * Instead the Node server authenticates the browser (cookie -> SQLite session)
- * and then calls Convex with two things:
- *   - `secret`: a shared secret only the server holds (CONVEX env SYNC_SECRET),
- *               proving the caller is the trusted server, not a stranger who
- *               found the deployment URL; and
- *   - `userId`: the session user's id, which the server derives itself and never
- *               copies from client input.
- *
- * Without the secret every function fails closed, so the deployment is no longer
- * readable or writable by the public.
+ * Supports both:
+ * 1. Direct Convex Auth 2.0 JWT callers via `getAuthUserId(ctx)` -> canonical `Id<"users">`
+ * 2. Trusted QuantalFlow Node/Vercel server bridge callers authenticated with `SYNC_SECRET`
  */
 
 function safeEqual(a: string, b: string): boolean {
@@ -29,18 +21,27 @@ function safeEqual(a: string, b: string): boolean {
 /** Throws unless the caller presented the server-only shared secret. */
 export function assertServer(secret: string | undefined): void {
   const expected = process.env.SYNC_SECRET;
-  if (!expected) throw new ConvexError('Server misconfigured: SYNC_SECRET is not set');
-  if (!secret || !safeEqual(secret, expected)) throw new ConvexError('Unauthenticated request');
+  if (!expected) throw new ConvexError("Server misconfigured: SYNC_SECRET is not set");
+  if (!secret || !safeEqual(secret, expected)) throw new ConvexError("Unauthenticated request");
 }
 
 /**
- * Verify the caller is the trusted server and return the acting user's id.
- * Call this first in every query and mutation that touches user-owned data.
+ * Resolve the canonical Convex Auth 2.0 `Id<"users">` from the JWT context.
+ * Throws Unauthenticated if not signed in.
+ */
+export async function requireConvexAuthUserId(ctx: QueryCtx | MutationCtx): Promise<Id<"users">> {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) throw new ConvexError("Unauthenticated request");
+  return userId;
+}
+
+/**
+ * Verify the caller is the trusted server and return the acting user's canonical id.
  */
 export function requireUser(args: { secret?: string; userId?: string }): string {
   assertServer(args.secret);
-  const userId = (args.userId ?? '').trim();
-  if (!userId) throw new ConvexError('Unauthenticated request');
+  const userId = (args.userId ?? "").trim();
+  if (!userId) throw new ConvexError("Unauthenticated request");
   return userId;
 }
 
@@ -54,5 +55,5 @@ export function assertOwner(
   row: { userId?: string | null } | null | undefined,
   userId: string
 ): void {
-  if (!owns(row, userId)) throw new ConvexError('Forbidden');
+  if (!owns(row, userId)) throw new ConvexError("Forbidden");
 }

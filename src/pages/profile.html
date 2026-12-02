@@ -4,7 +4,7 @@ description: Manage your personal identity, role, workspace preferences, and sec
 route: /profile/
 layout: standalone
 body_class: profile-body
-scripts: /assets/js/profile.js
+scripts: /assets/js/profile.js, /assets/js/convex-auth-bridge.js
 ---
   <!-- Profile Navigation Header -->
   <header class="dash-top">
@@ -18,7 +18,7 @@ scripts: /assets/js/profile.js
     </div>
 
     <div class="dash-top__right">
-      <a class="btn btn--ghost dash-profile-btn is-active" id="clerk-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
+      <a class="btn btn--ghost dash-profile-btn is-active" id="auth-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
         <span class="dash-profile-avatar" id="prof-header-initial">&mdash;</span>
         <span id="prof-header-name">Profile</span>
       </a>
@@ -168,6 +168,24 @@ scripts: /assets/js/profile.js
       </form>
     </section>
 
+    <!-- Passkeys & Passwordless Security Section (Convex Auth 2.0) -->
+    <section class="profile-card">
+      <div class="profile-card__header">
+        <div>
+          <h2 class="profile-card__title">Passkeys &amp; Passwordless Sign-In</h2>
+          <p class="profile-card__desc">Sign in faster and more securely using Face ID, Touch ID, or Windows Hello backed by Convex Auth 2.0.</p>
+        </div>
+      </div>
+
+      <div class="profile-action-row" style="margin-top:8px;">
+        <button type="button" class="btn btn--blue" id="btn-register-passkey">
+          Register Passkey
+        </button>
+        <div class="profile-status-msg" id="prof-passkey-msg" role="status" aria-live="polite"></div>
+      </div>
+      <div id="passkeys-list" style="margin-top:12px;"></div>
+    </section>
+
     <!-- Workspace Details & Integration Status -->
     <section class="profile-card">
       <div class="profile-card__header">
@@ -191,8 +209,8 @@ scripts: /assets/js/profile.js
           <strong class="profile-infra-val" id="profile-infra-date">&mdash;</strong>
         </div>
         <div class="profile-infra-item">
-          <span class="profile-infra-label">Storage Backend</span>
-          <strong class="profile-infra-val" style="color:#059669;">SQLite WAL</strong>
+          <span class="profile-infra-label">Auth &amp; Storage</span>
+          <strong class="profile-infra-val" style="color:#059669;">Convex Auth 2.0 + Cloud</strong>
         </div>
       </div>
     </section>

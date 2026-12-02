@@ -309,9 +309,12 @@
         if (!mod || mod === 'leaf') return;
         saveCur();
         pushWorkspaceToConvex(true);
-        window.location.href = '/app/?board=' + encodeURIComponent(linkedBoardId) +
-          '&module=' + encodeURIComponent(mod) +
-          '&template=' + encodeURIComponent(mod);
+        var slug = String(linkedBoardId || '').trim();
+        if (slug && slug !== 'new-collaborative-board') {
+          window.location.href = '/app/' + encodeURIComponent(slug) + '?module=' + encodeURIComponent(mod);
+        } else {
+          window.location.href = '/app/?module=' + encodeURIComponent(mod);
+        }
       });
 
       document.addEventListener('click', function (e) {
