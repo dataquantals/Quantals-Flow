@@ -71,7 +71,8 @@
     var bookingSlug = 'workspace';
 
     /* ---------- Auth Hydration ---------- */
-    fetch('/api/auth/me', { credentials: 'same-origin' })
+    var currentUserKey = '';
+    var authReadyPromise = fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) {
         if (r.status === 401) { window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/crm/')); return null; }
         return r.ok ? r.json() : null;
@@ -79,6 +80,7 @@
       .then(function (d) {
         if (!d || !d.user) return;
         window.__qfUser = d.user;
+        currentUserKey = String(d.user.email || d.user.id || '').trim().toLowerCase();
         var name = (d.user.name && d.user.name.trim()) ? d.user.name.trim() : (d.user.email || 'Member');
         OWNERS[0] = name;
         bookingSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'workspace';
@@ -105,7 +107,12 @@
     /* ---------- Data Store + Two-Way Convex Sync ---------- */
     var db = null;
     var localUpdatedAt = 0;
+    var localDirty = false;
     var syncTimer = null;
+
+    function crmStorageKey() {
+      return currentUserKey ? (STORAGE_KEY + '_' + currentUserKey) : STORAGE_KEY;
+    }
 
     function emptyDb() {
       return { contacts: [], deals: [], messages: [], appts: [], tasks: [], workflows: [], campaigns: [], activity: [], notes: {} };
@@ -145,6 +152,7 @@
         .then(function (r) { return r && r.ok ? r.json() : Promise.reject(new Error('Sync failed')); })
         .then(function (res) {
           if (res && res.convexSynced) {
+            localDirty = false;
             setSyncBadge('ok', 'Synced with Convex');
             if (window.QFSyncStatus && !keepalive) window.QFSyncStatus.set('saved');
           } else {
@@ -152,7 +160,8 @@
           }
           return res;
         })
-        .catch(function () {
+        .catch(function (err) {
+          console.error('[CRM] Convex sync failed:', err);
           setSyncBadge('err', 'Sync error — retrying');
           if (window.QFSyncStatus) window.QFSyncStatus.enqueue('/api/crm', 'PUT', payload);
         });
@@ -161,32 +170,38 @@
     function loadLocal() {
       try { localStorage.removeItem('qf_crm_v2'); } catch (e) {}
       try {
-        var raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        var raw = JSON.parse(localStorage.getItem(crmStorageKey()) || localStorage.getItem(STORAGE_KEY));
         if (raw && raw.data && Array.isArray(raw.data.contacts) && !isLegacyDemoData(raw.data)) {
           db = raw.data;
           localUpdatedAt = Number(raw.updatedAt) || 0;
+          localDirty = Boolean(raw.dirty);
           return;
         }
       } catch (e) {}
       db = emptyDb();
+      localDirty = false;
     }
 
     function save() {
       localUpdatedAt = Date.now();
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ data: db, updatedAt: localUpdatedAt })); } catch (e) {}
+      localDirty = true;
+      try { localStorage.setItem(crmStorageKey(), JSON.stringify({ data: db, updatedAt: localUpdatedAt, dirty: true })); } catch (e) {}
       if (window.QFSyncStatus) window.QFSyncStatus.set(navigator.onLine ? 'saving' : 'offline');
       clearTimeout(syncTimer);
       syncTimer = setTimeout(function () { pushToConvex(false); }, 650);
     }
 
     window.addEventListener('beforeunload', function () {
-      if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; pushToConvex(true); }
+      if (syncTimer && localDirty) { clearTimeout(syncTimer); syncTimer = null; pushToConvex(true); }
     });
 
     function hydrateFromConvex() {
       setSyncBadge('sync', 'Syncing with Convex…');
-      fetch('/api/crm', { credentials: 'same-origin' })
-        .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('Load failed')); })
+      authReadyPromise
+        .then(function () {
+          return fetch('/api/crm', { credentials: 'same-origin', cache: 'no-store' });
+        })
+        .then(function (r) { return r && r.ok ? r.json() : Promise.reject(new Error('Load failed')); })
         .then(function (res) {
           if (!res) return;
           if (!res.data || !Array.isArray(res.data.contacts) || isLegacyDemoData(res.data)) {
@@ -196,24 +211,31 @@
               pushToConvex(false);
               render();
             } else {
+              if (!localDirty) {
+                db = emptyDb();
+                render();
+              } else {
+                pushToConvex(false);
+              }
               setSyncBadge('ok', 'Synced with Convex');
             }
             return;
           }
           var remoteTs = Number(res.updatedAt) || 0;
-          if (!localUpdatedAt || remoteTs > localUpdatedAt) {
+          // Convex is authoritative across devices unless this tab has unsaved offline edits
+          if (!localDirty || remoteTs >= localUpdatedAt) {
             db = res.data;
             localUpdatedAt = remoteTs;
-            try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ data: db, updatedAt: localUpdatedAt })); } catch (e) {}
+            localDirty = false;
+            try { localStorage.setItem(crmStorageKey(), JSON.stringify({ data: db, updatedAt: localUpdatedAt, dirty: false })); } catch (e) {}
             render();
             setSyncBadge('ok', 'Synced with Convex');
-          } else if (localUpdatedAt > remoteTs) {
-            pushToConvex(false);
           } else {
-            setSyncBadge('ok', 'Synced with Convex');
+            pushToConvex(false);
           }
         })
-        .catch(function () {
+        .catch(function (err) {
+          console.error('[CRM] Hydrate from Convex failed:', err);
           setSyncBadge('err', 'Offline / Local cache');
         });
     }

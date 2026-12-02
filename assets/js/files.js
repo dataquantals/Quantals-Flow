@@ -96,6 +96,7 @@
       const imgHtml = isImage(mime, f.name)
         ? '<img class="file-card__thumb" src="' + f.url + '" alt="" loading="lazy" />'
         : '<div class="file-card__icon">' + fileIcon(mime, f.name) + '</div>';
+        const openHref = f.url || ('/api/files/' + encodeURIComponent(f.id) + '/content');
       card.innerHTML =
         imgHtml +
         '<div class="file-card__body">' +
@@ -103,7 +104,7 @@
           '<div class="file-card__meta">' + humanSize(f.size) + ' · ' + formatDate(createdAt) + '</div>' +
         '</div>' +
         '<div class="file-card__actions">' +
-          '<a class="file-card__btn" href="' + f.url + '" target="_blank" rel="noopener" title="Open">Open</a>' +
+          '<a class="file-card__btn" href="' + openHref + '" target="_blank" rel="noopener" title="Open">Open</a>' +
           '<button class="file-card__btn file-card__btn--danger" type="button" data-delete-id="' + f.id + '" title="Delete">Delete</button>' +
         '</div>';
       grid.appendChild(card);

@@ -21,6 +21,52 @@ import { config } from './config.js';
 
 const TIMEOUT_MS = 20000;
 
+let _userResolver = null;
+
+/**
+ * Register a lookup `(userId) => { primary: string, candidates: string[] }`
+ * from SQLite `users` so Convex calls always use a stable cross-device user key
+ * even if two SQLite instances assigned different local AUTOINCREMENT IDs.
+ */
+export function registerConvexUserResolver(fn) {
+  if (typeof fn === 'function') _userResolver = fn;
+}
+
+export function resolveConvexUserId(userId) {
+  if (userId == null || userId === '') return '';
+  if (_userResolver) {
+    try {
+      const info = _userResolver(userId);
+      if (info && info.primary) return String(info.primary);
+    } catch {}
+  }
+  return String(userId);
+}
+
+export function candidateConvexUserIds(userId) {
+  if (userId == null || userId === '') return [];
+  const seen = new Set();
+  const out = [];
+  const push = (v) => {
+    const s = v == null ? '' : String(v).trim();
+    if (s && !seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  };
+  if (_userResolver) {
+    try {
+      const info = _userResolver(userId);
+      if (info) {
+        push(info.primary);
+        if (Array.isArray(info.candidates)) info.candidates.forEach(push);
+      }
+    } catch {}
+  }
+  push(userId);
+  return out;
+}
+
 function authHeaders() {
   const key = config.convex.deployKey;
   if (!key || key.startsWith('preview:') || key.startsWith('dev:') || key.startsWith('prod:')) return {};
@@ -33,7 +79,7 @@ async function postConvex(kind, path, args = {}) {
   // missing, fail closed here instead of sending a request that cannot succeed.
   const secret = config.convex.syncSecret;
   if (!secret) {
-    console.warn(`[convex] SYNC_SECRET is not set; skipping ${path} (Convex functions are locked).`);
+    console.error(`[convex] SYNC_SECRET is not set; skipping ${path} (Convex functions are locked).`);
     return null;
   }
   try {
@@ -45,18 +91,18 @@ async function postConvex(kind, path, args = {}) {
     });
     const text = await res.text();
     if (!res.ok) {
-      console.warn(`[convex] ${kind} ${path} -> HTTP ${res.status}: ${text.slice(0, 300)}`);
+      console.error(`[convex] ${kind} ${path} -> HTTP ${res.status}: ${text.slice(0, 300)}`);
       return null;
     }
     let data;
     try {
       data = JSON.parse(text);
     } catch {
-      console.warn(`[convex] ${kind} ${path} -> unparsable response: ${text.slice(0, 200)}`);
+      console.error(`[convex] ${kind} ${path} -> unparsable response: ${text.slice(0, 200)}`);
       return null;
     }
     if (data.status !== 'success') {
-      console.warn(
+      console.error(
         `[convex] ${kind} ${path} -> ${data.status || 'error'}: ` +
         `${data.errorMessage || data.error || 'unknown error'}`
       );
@@ -64,7 +110,7 @@ async function postConvex(kind, path, args = {}) {
     }
     return data.value;
   } catch (err) {
-    console.warn(`[convex] ${kind} ${path} -> ${err.message}`);
+    console.error(`[convex] ${kind} ${path} -> ${err.message}`);
     return null;
   }
 }
@@ -115,9 +161,12 @@ export async function uploadBufferToConvex(buffer, contentType = 'image/png', us
 
 export async function syncBoardToConvex(board, userId, convexBoardId) {
   if (!board || !userId || config.isTest) return null;
+  const uid = resolveConvexUserId(userId);
+  const rawId = String(convexBoardId || board.id);
+  const canonicalBoardId = rawId.includes('~') ? `${rawId.split('~')[0]}~${uid}` : rawId;
   const baseArgs = {
-    userId: String(userId),
-    boardId: String(convexBoardId || board.id),
+    userId: uid,
+    boardId: canonicalBoardId,
     title: board.title || 'New Collaborative Board',
     category: board.category || 'Strategy & Planning',
     starred: Boolean(board.starred),
@@ -133,37 +182,73 @@ export async function syncBoardToConvex(board, userId, convexBoardId) {
     // Fallback during rolling deploy if Convex hasn't deployed the new validator yet.
     return await convexMutation('boards:upsert', baseArgs);
   } catch (err) {
-    console.warn('[convex] board sync failed:', err.message);
+    console.error('[convex] board sync failed:', err.message);
     return null;
   }
 }
 
 export async function fetchBoardsFromConvex(userId, { query = '', starredOnly = false } = {}) {
   if (!userId || config.isTest) return null;
-  return await convexQuery('boards:list', {
-    userId: String(userId),
-    query: query || undefined,
-    starredOnly: Boolean(starredOnly)
-  });
+  const candidates = candidateConvexUserIds(userId);
+  const merged = new Map();
+  let anySucceeded = false;
+  for (const uid of candidates) {
+    const rows = await convexQuery('boards:list', {
+      userId: uid,
+      query: query || undefined,
+      starredOnly: Boolean(starredOnly)
+    });
+    if (Array.isArray(rows)) {
+      anySucceeded = true;
+      for (const b of rows) {
+        if (!b || !b.id) continue;
+        const prev = merged.get(b.id);
+        if (!prev || Number(b.updatedAt || 0) > Number(prev.updatedAt || 0)) {
+          merged.set(b.id, b);
+        }
+      }
+    }
+  }
+  if (!anySucceeded) return null;
+  return Array.from(merged.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
 export async function fetchBoardFromConvex(boardId, userId) {
   if (!boardId || !userId || config.isTest) return null;
-  return await convexQuery('boards:getByBoardId', {
-    userId: String(userId),
-    boardId: String(boardId)
-  });
+  const candidates = candidateConvexUserIds(userId);
+  const rawId = String(boardId);
+  const baseId = rawId.includes('~') ? rawId.split('~')[0] : rawId;
+  for (const uid of candidates) {
+    const idsToTry = rawId.includes('~')
+      ? Array.from(new Set([`${baseId}~${uid}`, rawId, baseId]))
+      : [rawId];
+    for (const bid of idsToTry) {
+      const found = await convexQuery('boards:getByBoardId', {
+        userId: uid,
+        boardId: bid
+      });
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 export function deleteBoardFromConvex(boardId, userId) {
   if (!boardId || !userId || config.isTest) return Promise.resolve(false);
-  return convexMutation('boards:remove', {
-    userId: String(userId),
-    boardId: String(boardId)
-  })
+  const candidates = candidateConvexUserIds(userId);
+  const rawId = String(boardId);
+  const baseId = rawId.includes('~') ? rawId.split('~')[0] : rawId;
+  return Promise.all(
+    candidates.map((uid) =>
+      convexMutation('boards:remove', {
+        userId: uid,
+        boardId: rawId.includes('~') ? `${baseId}~${uid}` : rawId
+      })
+    )
+  )
     .then(() => true)
     .catch((err) => {
-      console.warn('[convex] board delete failed:', err.message);
+      console.error('[convex] board delete failed:', err.message);
       return false;
     });
 }
@@ -178,7 +263,7 @@ export function syncUserToConvex(user, passwordHash) {
     email: user.email,
     name: user.name,
     role: user.role || 'member',
-    externalId: String(user.id)
+    externalId: String(user.convex_user_id || resolveConvexUserId(user.id) || user.id)
   };
   if (user.title !== undefined) payload.title = String(user.title || '');
   if (user.company !== undefined) payload.company = String(user.company || '');
@@ -303,9 +388,12 @@ function toEntity(item, index, prefix) {
 
 /** Build the Convex `projectPlanning:save` payload from a plan state object. */
 export function buildProjectPlanPayload(boardId, plan, userId, version) {
+  const uid = resolveConvexUserId(userId);
+  const rawBid = String(boardId);
+  const canonicalBid = rawBid.includes('~') ? `${rawBid.split('~')[0]}~${uid}` : rawBid;
   const payload = {
-    userId: String(userId),
-    boardId: String(boardId),
+    userId: uid,
+    boardId: canonicalBid,
     projectName: text(plan.projectName, 200) || 'Untitled Project',
     projectCode: text(plan.projectCode, 60),
     activeSprint: text(plan.activeSprint, 120),
@@ -332,29 +420,55 @@ export async function syncProjectPlanToConvex(boardId, plan, userId, version) {
   return await convexMutation('projectPlanning:save', buildProjectPlanPayload(boardId, plan, userId, version));
 }
 
+/** Read a plan + version/updatedAt metadata back from Convex across candidate user IDs. */
+export async function fetchProjectPlanMetaFromConvex(boardId, userId) {
+  if (!boardId || !userId || config.isTest) return null;
+  const candidates = candidateConvexUserIds(userId);
+  const rawId = String(boardId);
+  const baseId = rawId.includes('~') ? rawId.split('~')[0] : rawId;
+  for (const uid of candidates) {
+    const idsToTry = rawId.includes('~')
+      ? Array.from(new Set([`${baseId}~${uid}`, rawId, baseId]))
+      : [rawId];
+    for (const bid of idsToTry) {
+      const result = await convexQuery('projectPlanning:get', { userId: uid, boardId: bid });
+      if (!result || !result.plan) continue;
+      let planObj = null;
+      if (result.plan.snapshot && typeof result.plan.snapshot === 'object') {
+        planObj = result.plan.snapshot;
+      } else {
+        planObj = {};
+        for (const [alias, stateKey] of Object.entries(PLAN_SECTIONS)) {
+          planObj[stateKey] = Array.isArray(result.sections?.[alias]) ? result.sections[alias] : [];
+        }
+        planObj.projectName = result.plan.projectName;
+        planObj.projectCode = result.plan.projectCode || '';
+      }
+      return {
+        plan: planObj,
+        version: Number(result.plan.stateVersion || planObj.stateVersion || 1),
+        updatedAt: Number(result.plan.updatedAt || planObj.updatedAt || Date.now())
+      };
+    }
+  }
+  return null;
+}
+
 /** Read a plan back from Convex (used when a browser has no local copy). */
 export async function fetchProjectPlanFromConvex(boardId, userId) {
-  if (!boardId || !userId || config.isTest) return null;
-  const result = await convexQuery('projectPlanning:get', { userId: String(userId), boardId: String(boardId) });
-  if (!result || !result.plan) return null;
-  if (result.plan.snapshot && typeof result.plan.snapshot === 'object') return result.plan.snapshot;
-
-  // Snapshot missing/corrupt: rebuild a usable plan from the section rows.
-  const rebuilt = {};
-  for (const [alias, stateKey] of Object.entries(PLAN_SECTIONS)) {
-    rebuilt[stateKey] = Array.isArray(result.sections?.[alias]) ? result.sections[alias] : [];
-  }
-  rebuilt.projectName = result.plan.projectName;
-  rebuilt.projectCode = result.plan.projectCode || '';
-  return rebuilt;
+  const meta = await fetchProjectPlanMetaFromConvex(boardId, userId);
+  return meta ? meta.plan : null;
 }
 
 export function deleteProjectPlanFromConvex(boardId, userId) {
   if (!boardId || !userId || config.isTest) return Promise.resolve(false);
-  return convexMutation('projectPlanning:remove', { userId: String(userId), boardId: String(boardId) })
+  const uid = resolveConvexUserId(userId);
+  const rawId = String(boardId);
+  const canonicalBid = rawId.includes('~') ? `${rawId.split('~')[0]}~${uid}` : rawId;
+  return convexMutation('projectPlanning:remove', { userId: uid, boardId: canonicalBid })
     .then(() => true)
     .catch((err) => {
-      console.warn('[convex] plan delete failed:', err.message);
+      console.error('[convex] plan delete failed:', err.message);
       return false;
     });
 }
@@ -365,43 +479,57 @@ export function deleteProjectPlanFromConvex(boardId, userId) {
 
 export async function fetchFoldersFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  return await convexQuery('userFiles:listFolders', { userId: String(userId) });
+  for (const uid of candidateConvexUserIds(userId)) {
+    const rows = await convexQuery('userFiles:listFolders', { userId: uid });
+    if (Array.isArray(rows) && rows.length) return rows;
+  }
+  return await convexQuery('userFiles:listFolders', { userId: resolveConvexUserId(userId) });
 }
 
 export async function fetchFilesFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  return await convexQuery('userFiles:listFiles', { userId: String(userId) });
+  for (const uid of candidateConvexUserIds(userId)) {
+    const rows = await convexQuery('userFiles:listFiles', { userId: uid });
+    if (Array.isArray(rows) && rows.length) return rows;
+  }
+  return await convexQuery('userFiles:listFiles', { userId: resolveConvexUserId(userId) });
 }
 
 export async function fetchFileOrderFromConvex(userId, folderId = 'root') {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('userFiles:getFileOrder', {
-    userId: String(userId),
-    folderId: String(folderId || 'root')
-  });
-  if (!doc || !doc.orderJson) return null;
-  try {
-    const parsed = JSON.parse(doc.orderJson);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('userFiles:getFileOrder', {
+      userId: uid,
+      folderId: String(folderId || 'root')
+    });
+    if (doc && doc.orderJson) {
+      try {
+        const parsed = JSON.parse(doc.orderJson);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
   }
+  return null;
 }
 
 export async function fetchPreferencesFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('userFiles:getPreferences', { userId: String(userId) });
-  if (!doc) return null;
-  return {
-    filesViewMode: doc.filesViewMode === 'list' ? 'list' : 'grid',
-    filesSortBy: doc.filesSortBy || 'date-desc'
-  };
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('userFiles:getPreferences', { userId: uid });
+    if (doc) {
+      return {
+        filesViewMode: doc.filesViewMode === 'list' ? 'list' : 'grid',
+        filesSortBy: doc.filesSortBy || 'date-desc'
+      };
+    }
+  }
+  return null;
 }
 
 export function syncFolderToConvex(folder, userId) {
   if (!folder || !userId || config.isTest) return Promise.resolve(null);
   return convexMutation('userFiles:upsertFolder', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     folderId: String(folder.id || folder.key),
     name: String(folder.name || ''),
     parentId: folder.parentId ? String(folder.parentId) : undefined,
@@ -413,15 +541,15 @@ export function syncFolderToConvex(folder, userId) {
 export function deleteFolderFromConvex(folderId, userId) {
   if (!folderId || !userId || config.isTest) return Promise.resolve(false);
   return convexMutation('userFiles:deleteFolder', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     folderId: String(folderId)
-  }).then(() => true).catch(() => false);
+  }).then(() => true).catch((err) => { console.error('[convex] deleteFolder failed:', err.message); return false; });
 }
 
 export function syncFileToConvex(file, userId) {
   if (!file || !userId || config.isTest) return Promise.resolve(null);
   return convexMutation('userFiles:upsertFile', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     fileId: String(file.id),
     folderId: file.folderId ? String(file.folderId) : undefined,
     name: String(file.name || ''),
@@ -441,7 +569,7 @@ export function syncFileToConvex(file, userId) {
 export function moveFileInConvex(fileId, folderId, userId) {
   if (!fileId || !userId || config.isTest) return Promise.resolve(null);
   return convexMutation('userFiles:moveFile', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     fileId: String(fileId),
     folderId: folderId ? String(folderId) : undefined,
     updatedAt: Date.now()
@@ -451,15 +579,15 @@ export function moveFileInConvex(fileId, folderId, userId) {
 export function deleteFileFromConvex(fileId, userId) {
   if (!fileId || !userId || config.isTest) return Promise.resolve(false);
   return convexMutation('userFiles:deleteFile', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     fileId: String(fileId)
-  }).then(() => true).catch(() => false);
+  }).then(() => true).catch((err) => { console.error('[convex] deleteFile failed:', err.message); return false; });
 }
 
 export function syncFileOrderToConvex(userId, folderId, orderObj) {
   if (!userId || config.isTest) return Promise.resolve(null);
   return convexMutation('userFiles:upsertFileOrder', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     folderId: String(folderId || 'root'),
     orderJson: JSON.stringify(orderObj || {}),
     updatedAt: Date.now()
@@ -469,7 +597,7 @@ export function syncFileOrderToConvex(userId, folderId, orderObj) {
 export function syncPreferencesToConvex(userId, prefs) {
   if (!userId || !prefs || config.isTest) return Promise.resolve(null);
   return convexMutation('userFiles:upsertPreferences', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     filesViewMode: String(prefs.filesViewMode || 'grid'),
     filesSortBy: String(prefs.filesSortBy || 'date-desc'),
     updatedAt: Date.now()
@@ -485,7 +613,7 @@ export function syncQuotationToConvex(userId, quotationObj, updatedAt) {
   const quotationJson =
     typeof quotationObj === 'string' ? quotationObj : JSON.stringify(quotationObj);
   return convexMutation('quotations:upsertQuotation', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     quotationJson,
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -493,18 +621,19 @@ export function syncQuotationToConvex(userId, quotationObj, updatedAt) {
 
 export async function getQuotationFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('quotations:getQuotation', {
-    userId: String(userId)
-  });
-  if (!doc || !doc.dataJson) return null;
-  try {
-    return {
-      data: JSON.parse(doc.dataJson),
-      updatedAt: Number(doc.updatedAt || Date.now())
-    };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('quotations:getQuotation', { userId: uid });
+    if (!doc || !doc.dataJson) continue;
+    try {
+      const candidate = {
+        data: JSON.parse(doc.dataJson),
+        updatedAt: Number(doc.updatedAt || Date.now())
+      };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 /* ------------------------------------------------------------------ *
@@ -516,7 +645,7 @@ export function syncInvoiceToConvex(userId, invoiceObj, updatedAt) {
   const invoiceJson =
     typeof invoiceObj === 'string' ? invoiceObj : JSON.stringify(invoiceObj);
   return convexMutation('invoices:upsertInvoice', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     invoiceJson,
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -524,18 +653,19 @@ export function syncInvoiceToConvex(userId, invoiceObj, updatedAt) {
 
 export async function getInvoiceFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('invoices:getInvoice', {
-    userId: String(userId)
-  });
-  if (!doc || !doc.dataJson) return null;
-  try {
-    return {
-      data: JSON.parse(doc.dataJson),
-      updatedAt: Number(doc.updatedAt || Date.now())
-    };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('invoices:getInvoice', { userId: uid });
+    if (!doc || !doc.dataJson) continue;
+    try {
+      const candidate = {
+        data: JSON.parse(doc.dataJson),
+        updatedAt: Number(doc.updatedAt || Date.now())
+      };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 /* ------------------------------------------------------------------ *
@@ -547,7 +677,7 @@ export function syncReceiptToConvex(userId, receiptObj, updatedAt) {
   const receiptJson =
     typeof receiptObj === 'string' ? receiptObj : JSON.stringify(receiptObj);
   return convexMutation('receipts:upsertReceipt', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     receiptJson,
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -555,18 +685,19 @@ export function syncReceiptToConvex(userId, receiptObj, updatedAt) {
 
 export async function getReceiptFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('receipts:getReceipt', {
-    userId: String(userId)
-  });
-  if (!doc || !doc.dataJson) return null;
-  try {
-    return {
-      data: JSON.parse(doc.dataJson),
-      updatedAt: Number(doc.updatedAt || Date.now())
-    };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('receipts:getReceipt', { userId: uid });
+    if (!doc || !doc.dataJson) continue;
+    try {
+      const candidate = {
+        data: JSON.parse(doc.dataJson),
+        updatedAt: Number(doc.updatedAt || Date.now())
+      };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 /* ------------------------------------------------------------------ *
@@ -577,7 +708,7 @@ export function syncNotepadToConvex(userId, notesArr, updatedAt) {
   if (!userId || !Array.isArray(notesArr) || config.isTest) return Promise.resolve(null);
   const notesJson = JSON.stringify(notesArr);
   return convexMutation('notepad:saveNotes', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     notesJson,
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -585,19 +716,20 @@ export function syncNotepadToConvex(userId, notesArr, updatedAt) {
 
 export async function getNotepadFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('notepad:getNotes', {
-    userId: String(userId)
-  });
-  if (!doc || !doc.notesJson) return null;
-  try {
-    const parsed = JSON.parse(doc.notesJson);
-    return {
-      notes: Array.isArray(parsed) ? parsed : [],
-      updatedAt: Number(doc.updatedAt || Date.now())
-    };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('notepad:getNotes', { userId: uid });
+    if (!doc || !doc.notesJson) continue;
+    try {
+      const parsed = JSON.parse(doc.notesJson);
+      const candidate = {
+        notes: Array.isArray(parsed) ? parsed : [],
+        updatedAt: Number(doc.updatedAt || Date.now())
+      };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 /* ------------------------------------------------------------------ *
@@ -606,27 +738,30 @@ export async function getNotepadFromConvex(userId) {
 
 export async function getLeafFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('leaf:getWorkspace', { userId: String(userId) });
-  if (!doc || !doc.spacesJson || !doc.pagesJson) return null;
-  try {
-    return {
-      spaces: JSON.parse(doc.spacesJson),
-      pages: JSON.parse(doc.pagesJson),
-      cur: doc.curPageId || undefined,
-      curSpace: doc.curSpaceId || undefined,
-      uid: doc.uid || undefined,
-      cid: doc.cid || undefined,
-      updatedAt: Number(doc.updatedAt || Date.now())
-    };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('leaf:getWorkspace', { userId: uid });
+    if (!doc || !doc.spacesJson || !doc.pagesJson) continue;
+    try {
+      const candidate = {
+        spaces: JSON.parse(doc.spacesJson),
+        pages: JSON.parse(doc.pagesJson),
+        cur: doc.curPageId || undefined,
+        curSpace: doc.curSpaceId || undefined,
+        uid: doc.uid || undefined,
+        cid: doc.cid || undefined,
+        updatedAt: Number(doc.updatedAt || Date.now())
+      };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 export function syncLeafToConvex(userId, payload, updatedAt) {
   if (!userId || !payload || config.isTest) return Promise.resolve(null);
   return convexMutation('leaf:saveWorkspace', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     spacesJson: JSON.stringify(payload.spaces || {}),
     pagesJson: JSON.stringify(payload.pages || {}),
     curPageId: payload.cur ? String(payload.cur) : undefined,
@@ -643,19 +778,22 @@ export function syncLeafToConvex(userId, payload, updatedAt) {
 
 export async function getKnowledgeHubFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('knowledge:getHub', { userId: String(userId) });
-  if (!doc || !doc.stateJson) return null;
-  try {
-    return { state: JSON.parse(doc.stateJson), updatedAt: Number(doc.updatedAt || Date.now()) };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('knowledge:getHub', { userId: uid });
+    if (!doc || !doc.stateJson) continue;
+    try {
+      const candidate = { state: JSON.parse(doc.stateJson), updatedAt: Number(doc.updatedAt || Date.now()) };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 export function syncKnowledgeHubToConvex(userId, state, updatedAt) {
   if (!userId || !state || config.isTest) return Promise.resolve(null);
   return convexMutation('knowledge:saveHub', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     stateJson: JSON.stringify(state),
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -663,19 +801,22 @@ export function syncKnowledgeHubToConvex(userId, state, updatedAt) {
 
 export async function getOsWorkspaceFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('osWorkspace:getWorkspace', { userId: String(userId) });
-  if (!doc || !doc.stateJson) return null;
-  try {
-    return { state: JSON.parse(doc.stateJson), updatedAt: Number(doc.updatedAt || Date.now()) };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('osWorkspace:getWorkspace', { userId: uid });
+    if (!doc || !doc.stateJson) continue;
+    try {
+      const candidate = { state: JSON.parse(doc.stateJson), updatedAt: Number(doc.updatedAt || Date.now()) };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 export function syncOsWorkspaceToConvex(userId, state, updatedAt) {
   if (!userId || !state || config.isTest) return Promise.resolve(null);
   return convexMutation('osWorkspace:saveWorkspace', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     stateJson: JSON.stringify(state),
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -687,19 +828,22 @@ export function syncOsWorkspaceToConvex(userId, state, updatedAt) {
 
 export async function getCrmFromConvex(userId) {
   if (!userId || config.isTest) return null;
-  const doc = await convexQuery('crm:getWorkspace', { userId: String(userId) });
-  if (!doc || !doc.dataJson) return null;
-  try {
-    return { data: JSON.parse(doc.dataJson), updatedAt: Number(doc.updatedAt || Date.now()) };
-  } catch {
-    return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('crm:getWorkspace', { userId: uid });
+    if (!doc || !doc.dataJson) continue;
+    try {
+      const candidate = { data: JSON.parse(doc.dataJson), updatedAt: Number(doc.updatedAt || Date.now()) };
+      if (!best || candidate.updatedAt > best.updatedAt) best = candidate;
+    } catch {}
   }
+  return best;
 }
 
 export function syncCrmToConvex(userId, dataObj, updatedAt) {
   if (!userId || !dataObj || config.isTest) return Promise.resolve(null);
   return convexMutation('crm:saveWorkspace', {
-    userId: String(userId),
+    userId: resolveConvexUserId(userId),
     dataJson: JSON.stringify(dataObj),
     updatedAt: Number(updatedAt || Date.now())
   });
@@ -770,7 +914,7 @@ export async function checkConvexConnection() {
 }
 
 /* ------------------------------------------------------------------ *
- * Multi-Tenant Organisations & Memberships (organizations, orgMemberships)
+ * Multi-Tenant Organisations, People, Teams, Departments & Invitations
  * ------------------------------------------------------------------ */
 
 export async function getUserOrgsFromConvex(userId) {
@@ -780,6 +924,18 @@ export async function getUserOrgsFromConvex(userId) {
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
+  }
+}
+
+export async function getOrgDirectoryFromConvex(userId, orgId) {
+  if (!userId || !orgId || config.isTest) return null;
+  try {
+    return await convexQuery('orgs:getOrgDirectory', {
+      userId: String(userId),
+      orgId: String(orgId)
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -809,23 +965,128 @@ export function syncOrgToConvex(ownerUserId, org) {
   }).catch(() => null);
 }
 
-export function syncOrgMembershipToConvex(actorUserId, membership) {
+export async function syncOrgMembershipToConvex(actorUserId, membership) {
   if (!actorUserId || !membership || !membership.orgId || !membership.memberUserId || config.isTest) {
-    return Promise.resolve(null);
+    return null;
   }
-  return convexMutation('orgs:upsertMembership', {
+  const baseArgs = {
     userId: String(actorUserId),
     membershipId: String(membership.id || `mem_${membership.orgId}_${membership.memberUserId}`),
     orgId: String(membership.orgId),
     memberUserId: String(membership.memberUserId),
     role: String(membership.role || 'MEMBER'),
-    departmentId: membership.departmentId ? String(membership.departmentId) : undefined,
-    teamId: membership.teamId ? String(membership.teamId) : undefined,
-    jobTitle: membership.jobTitle ? String(membership.jobTitle) : undefined,
+    departmentId: membership.departmentId !== undefined ? String(membership.departmentId || '') : undefined,
+    teamId: membership.teamId !== undefined ? String(membership.teamId || '') : undefined,
+    jobTitle: membership.jobTitle !== undefined ? String(membership.jobTitle || '') : undefined,
     availability: membership.availability ? String(membership.availability) : undefined,
     workload: Number.isFinite(Number(membership.workload)) ? Number(membership.workload) : undefined,
-    location: membership.location ? String(membership.location) : undefined,
+    location: membership.location !== undefined ? String(membership.location || '') : undefined,
     joinedAt: Number(membership.joinedAt) || Date.now()
+  };
+  try {
+    const res = await convexMutation('orgs:upsertMembership', {
+      ...baseArgs,
+      memberName: membership.memberName ? String(membership.memberName) : undefined,
+      memberEmail: membership.memberEmail ? String(membership.memberEmail) : undefined,
+      avatarUrl: membership.avatarUrl ? String(membership.avatarUrl) : undefined,
+      skillsJson: membership.skillsJson ? String(membership.skillsJson) : undefined,
+      metaJson: membership.metaJson ? String(membership.metaJson) : undefined
+    });
+    if (res !== null) return res;
+    return await convexMutation('orgs:upsertMembership', baseArgs);
+  } catch {
+    return null;
+  }
+}
+
+export function removeOrgMembershipFromConvex(actorUserId, orgId, memberUserId) {
+  if (!actorUserId || !orgId || !memberUserId || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:removeMembership', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    memberUserId: String(memberUserId)
+  }).catch(() => null);
+}
+
+export function syncOrgDepartmentToConvex(actorUserId, orgId, dept) {
+  if (!actorUserId || !orgId || !dept || !dept.id || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:upsertDepartment', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    deptId: String(dept.id),
+    name: String(dept.name || ''),
+    description: dept.description ? String(dept.description) : undefined,
+    headUserId: dept.head_user_id || dept.headUserId ? String(dept.head_user_id || dept.headUserId) : undefined,
+    goalsJson: typeof dept.goals_json === 'string'
+      ? dept.goals_json
+      : JSON.stringify(Array.isArray(dept.goals) ? dept.goals : []),
+    createdAt: Number(dept.created_at || dept.createdAt) || Date.now()
+  }).catch(() => null);
+}
+
+export function deleteOrgDepartmentFromConvex(actorUserId, orgId, deptId) {
+  if (!actorUserId || !orgId || !deptId || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:deleteDepartment', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    deptId: String(deptId)
+  }).catch(() => null);
+}
+
+export function syncOrgTeamToConvex(actorUserId, orgId, team) {
+  if (!actorUserId || !orgId || !team || !team.id || config.isTest) return Promise.resolve(null);
+  const deptVal = team.department_id !== undefined ? team.department_id : team.departmentId;
+  const leadVal = team.lead_user_id !== undefined ? team.lead_user_id : team.leadUserId;
+  const needsVal = typeof team.needs_json === 'string'
+    ? team.needs_json
+    : (Array.isArray(team.needs) ? JSON.stringify(team.needs) : undefined);
+  return convexMutation('orgs:upsertTeam', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    teamId: String(team.id),
+    departmentId: deptVal ? String(deptVal) : undefined,
+    name: String(team.name || ''),
+    description: team.description ? String(team.description) : undefined,
+    leadUserId: leadVal ? String(leadVal) : undefined,
+    needsJson: needsVal,
+    createdAt: Number(team.created_at || team.createdAt) || Date.now()
+  }).catch(() => null);
+}
+
+export function deleteOrgTeamFromConvex(actorUserId, orgId, teamId) {
+  if (!actorUserId || !orgId || !teamId || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:deleteTeam', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    teamId: String(teamId)
+  }).catch(() => null);
+}
+
+export function syncOrgInvitationToConvex(actorUserId, orgId, inv) {
+  if (!actorUserId || !orgId || !inv || !inv.id || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:upsertInvitation', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    inviteId: String(inv.id),
+    email: inv.email ? String(inv.email) : undefined,
+    role: String(inv.role || 'MEMBER'),
+    departmentId: inv.department_id || inv.departmentId ? String(inv.department_id || inv.departmentId) : undefined,
+    teamId: inv.team_id || inv.teamId ? String(inv.team_id || inv.teamId) : undefined,
+    token: String(inv.token || ''),
+    inviteType: String(inv.invite_type || inv.inviteType || 'email'),
+    invitedBy: inv.invited_by || inv.invitedBy ? String(inv.invited_by || inv.invitedBy) : undefined,
+    status: String(inv.status || 'pending'),
+    createdAt: Number(inv.created_at || inv.createdAt) || Date.now(),
+    expiresAt: Number(inv.expires_at || inv.expiresAt) || (Date.now() + 14 * 86400000)
+  }).catch(() => null);
+}
+
+export function deleteOrgInvitationFromConvex(actorUserId, orgId, inviteId) {
+  if (!actorUserId || !orgId || !inviteId || config.isTest) return Promise.resolve(null);
+  return convexMutation('orgs:deleteInvitation', {
+    userId: String(actorUserId),
+    orgId: String(orgId),
+    inviteId: String(inviteId)
   }).catch(() => null);
 }
 

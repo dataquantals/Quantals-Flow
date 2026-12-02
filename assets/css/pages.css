@@ -376,9 +376,9 @@
   position: relative; width: 100vw; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
 }
 .quantalflow-topbar {
-  height: 52px; background: #fff; border-bottom: 1px solid var(--line-soft);
+  min-height: 52px; height: auto; background: #fff; border-bottom: 1px solid var(--line-soft);
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 16px; z-index: 100; flex-shrink: 0;
+  padding: env(safe-area-inset-top, 0px) 16px 0; z-index: 100; flex-shrink: 0;
 }
 .quantalflow-topbar__left { display: flex; align-items: center; gap: 12px; }
 .quantalflow-topbar__logo { display: flex; align-items: center; text-decoration: none; color: var(--ink); }
@@ -616,7 +616,7 @@
 .quantalflow-topbar__right { display: flex; align-items: center; gap: 12px; }
 
 .quantalflow-viewport {
-  position: relative; flex: 1; width: 100%; height: calc(100vh - 52px); height: calc(100dvh - 52px);
+  position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
   overflow: hidden; cursor: default;
   touch-action: none;
   background-color: #f5f6f9;
@@ -4640,46 +4640,70 @@ body.is-presenting .quantalflow-viewport {
 /* Mobile & Tablet Canvas App, Profile & Dashboard Fluidity (<= 768px) */
 @media (max-width: 768px) {
   .quantalflow-topbar {
-    padding: 0 8px;
+    padding: env(safe-area-inset-top, 0px) 10px 0;
     gap: 6px;
-    overflow-x: auto;
-    scrollbar-width: none;
+    min-height: 52px;
+    overflow: hidden;
   }
-  .quantalflow-topbar::-webkit-scrollbar { display: none; }
-  .quantalflow-topbar__left { gap: 6px; flex-shrink: 0; }
+  .quantalflow-topbar__left {
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
   .quantalflow-topbar__left > .btn--ghost {
-    margin-left: 2px !important;
-    padding: 6px 9px !important;
-    min-height: 38px;
-    font-size: 12px !important;
+    display: none;
+  }
+  .quantalflow-topbar__logo {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .quantalflow-topbar__title-box {
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
   }
   .quantalflow-topbar__title {
-    max-width: 118px;
-    font-size: 14px;
-    padding: 4px 5px;
+    width: 100%;
+    min-width: 64px;
+    max-width: 150px;
+    font-size: 16px;
+    padding: 4px 6px;
+    text-overflow: ellipsis;
   }
-  .quantalflow-topbar__star { min-width: 36px; min-height: 36px; }
+  .quantalflow-topbar__star { display: none; }
   .quantalflow-topbar__center {
     gap: 4px;
     flex-shrink: 0;
+    overflow: visible;
   }
   .top-action-btn {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 40px;
+    min-height: 40px;
     padding: 0 8px;
   }
   .top-action-btn span { display: none; }
+  /* Keep AI button accessible; hide secondary desktop chrome on narrow phones */
+  #btn-timer, #btn-vote, #btn-present, #btn-export { display: none; }
   .quantalflow-topbar__right { gap: 6px; flex-shrink: 0; }
-  .collab-presence { display: none; }
+  .collab-presence, .board-perm-badge { display: none !important; }
   #btn-share {
     padding: 6px 12px !important;
-    min-height: 38px;
-    font-size: 12.5px !important;
+    min-height: 40px;
+    font-size: 13px !important;
+    flex-shrink: 0;
   }
   .topbar-ws-dropdown__btn {
     min-height: 38px;
     padding: 4px 8px;
     font-size: 12px;
+    max-width: 112px;
+  }
+  .topbar-ws-dropdown__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Transform left vertical toolbar into a clean horizontal scrollable bottom dock on phones */
@@ -4693,10 +4717,14 @@ body.is-presenting .quantalflow-viewport {
     max-width: calc(100vw - 16px);
     overflow-x: auto;
     overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
     padding: 5px 6px;
     gap: 4px;
     border-radius: 14px;
+    z-index: 95;
   }
   .quantalflow-toolbar::-webkit-scrollbar { display: none; }
   .quantalflow-toolbar .tool-btn {
@@ -4704,6 +4732,7 @@ body.is-presenting .quantalflow-viewport {
     height: 44px;
     flex-shrink: 0;
   }
+  .quantalflow-toolbar .tool-btn .tooltip { display: none !important; }
   .quantalflow-toolbar .tool-divider {
     width: 1px;
     height: 24px;
@@ -4711,7 +4740,40 @@ body.is-presenting .quantalflow-viewport {
     flex-shrink: 0;
   }
 
-  /* Popovers open cleanly above the bottom dock on mobile */
+  /* Pin selection context bar cleanly inside the viewport on mobile so it never clips off-screen */
+  .context-toolbar {
+    top: 10px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    max-width: calc(100vw - 16px);
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    z-index: 108;
+  }
+  .context-toolbar::-webkit-scrollbar { display: none; }
+  .context-toolbar .ctx-btn {
+    width: auto !important;
+    min-width: 38px;
+    min-height: 40px;
+    padding: 0 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .context-toolbar .ctx-swatch,
+  .context-toolbar .ctx-sep,
+  .context-toolbar .ctx-divider {
+    flex-shrink: 0;
+  }
+
+  /* Popovers open cleanly above both the bottom dock and the Undo/Zoom row on mobile */
   .color-picker-popover,
   .shape-picker-popover,
   .connector-picker-popover,
@@ -4719,40 +4781,44 @@ body.is-presenting .quantalflow-viewport {
   .more-tools-popover {
     left: 50% !important;
     top: auto !important;
-    bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
+    bottom: calc(122px + env(safe-area-inset-bottom, 0px)) !important;
     transform: translateX(-50%);
     max-width: calc(100vw - 20px);
     max-height: 55dvh;
     overflow-y: auto;
+    overscroll-behavior: contain;
     z-index: 112;
   }
   .swatch, .pen-swatch, .ctx-swatch { width: 28px; height: 28px; }
   .shape-option, .connector-menu__item { min-height: 44px; }
 
-  /* Lift bottom-left & bottom-right zoom/undo bars cleanly above the mobile bottom dock */
+  /* Single tidy row above the mobile bottom dock: Undo/Redo on left, Zoom/Fit on right */
   .quantalflow-bottom-left {
     left: 8px;
     bottom: calc(68px + env(safe-area-inset-bottom, 0px));
     padding: 3px 4px;
     gap: 2px;
+    z-index: 90;
   }
   .quantalflow-bottom-right {
     right: 8px;
+    left: auto;
     bottom: calc(68px + env(safe-area-inset-bottom, 0px));
     padding: 3px 4px;
     gap: 2px;
+    z-index: 90;
   }
   .zoom-btn {
-    min-width: 34px;
-    min-height: 36px;
+    min-width: 38px;
+    min-height: 38px;
   }
-  .zoom-level { font-size: 11.5px; padding: 0 4px; }
-  #btn-shortcuts, #btn-minimap { display: none; }
+  .zoom-level { font-size: 12px; padding: 0 5px; }
+  #btn-shortcuts, #btn-minimap, #btn-grid { display: none; }
   .quantalflow-minimap { display: none !important; }
 
-  .ctx-btn { min-width: 36px; min-height: 38px; padding: 0 8px; }
-  .resize-handle { width: 16px; height: 16px; }
-  .quantalflow-modal__close { min-width: 40px; min-height: 40px; }
+  .ctx-btn { min-width: 38px; min-height: 40px; padding: 0 8px; }
+  .resize-handle { width: 18px; height: 18px; }
+  .quantalflow-modal__close { min-width: 44px; min-height: 44px; }
   .ai-mode-tabs { grid-template-columns: repeat(2, 1fr); }
   .dash-icon-btn { min-width: 40px; min-height: 40px; }
 
@@ -4786,11 +4852,13 @@ body.is-presenting .quantalflow-viewport {
   .field__pass-toggle { min-height: 44px; }
 }
 
+@media (hover: none), (pointer: coarse) {
+  .tool-btn .tooltip { display: none !important; }
+}
+
 @media (max-width: 520px) {
   .dash-templates-row { grid-template-columns: 1fr; }
   .empty-board-starter__grid { grid-template-columns: 1fr; }
   .empty-board-starter__grid > [style*="grid-column: span 2"] { grid-column: span 1 !important; }
   .profile-infra-grid { grid-template-columns: 1fr; }
-  .quantalflow-bottom-left { bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
-  .quantalflow-bottom-right { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); right: 8px; left: 8px; justify-content: center; }
 }

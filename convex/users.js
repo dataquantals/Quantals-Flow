@@ -69,7 +69,7 @@ export const upsertUser = mutation({
       bio: args.bio !== undefined ? args.bio : existing.bio,
       passwordHash: args.passwordHash !== undefined ? args.passwordHash : existing.passwordHash,
       clerkId: args.clerkId !== undefined ? args.clerkId : existing.clerkId,
-      externalId: args.externalId !== undefined ? args.externalId : existing.externalId,
+      externalId: existing.externalId || args.externalId,
       avatarUrl: args.avatarUrl !== undefined ? args.avatarUrl : existing.avatarUrl,
       avatarStorageId: args.avatarStorageId !== undefined ? args.avatarStorageId : existing.avatarStorageId,
       onboardingCompletedAt:

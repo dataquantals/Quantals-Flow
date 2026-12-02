@@ -8,10 +8,13 @@
  * @module
  */
 
+import type * as activity from "../activity.js";
 import type * as auth from "../auth.js";
 import type * as authHelpers from "../authHelpers.js";
+import type * as backups from "../backups.js";
 import type * as boards from "../boards.js";
 import type * as crm from "../crm.js";
+import type * as crons from "../crons.js";
 import type * as files from "../files.js";
 import type * as health from "../health.js";
 import type * as invoices from "../invoices.js";
@@ -20,6 +23,7 @@ import type * as leads from "../leads.js";
 import type * as leaf from "../leaf.js";
 import type * as migrations from "../migrations.js";
 import type * as notepad from "../notepad.js";
+import type * as orgs from "../orgs.js";
 import type * as osWorkspace from "../osWorkspace.js";
 import type * as projectPlanning from "../projectPlanning.js";
 import type * as quotations from "../quotations.js";
@@ -35,10 +39,13 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  activity: typeof activity;
   auth: typeof auth;
   authHelpers: typeof authHelpers;
+  backups: typeof backups;
   boards: typeof boards;
   crm: typeof crm;
+  crons: typeof crons;
   files: typeof files;
   health: typeof health;
   invoices: typeof invoices;
@@ -47,6 +54,7 @@ declare const fullApi: ApiFromModules<{
   leaf: typeof leaf;
   migrations: typeof migrations;
   notepad: typeof notepad;
+  orgs: typeof orgs;
   osWorkspace: typeof osWorkspace;
   projectPlanning: typeof projectPlanning;
   quotations: typeof quotations;

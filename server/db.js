@@ -28,7 +28,8 @@ import {
   syncReceiptToConvex,
   getReceiptFromConvex,
   syncNotepadToConvex,
-  getNotepadFromConvex
+  getNotepadFromConvex,
+  registerConvexUserResolver
 } from './convex.js';
 
 try {
@@ -66,6 +67,21 @@ try { db.exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE users ADD COLUMN avatar_storage_id TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE users ADD COLUMN onboarding_completed_at INTEGER DEFAULT 0"); } catch {}
+try { db.exec("ALTER TABLE users ADD COLUMN convex_user_id TEXT DEFAULT ''"); } catch {}
+
+registerConvexUserResolver((userId) => {
+  if (userId == null || userId === '') return null;
+  const numId = Number(userId);
+  const row = Number.isFinite(numId) && numId > 0
+    ? db.prepare('SELECT id, email, convex_user_id FROM users WHERE id = ?').get(numId)
+    : db.prepare('SELECT id, email, convex_user_id FROM users WHERE LOWER(email) = LOWER(?)').get(String(userId));
+  if (!row) return { primary: String(userId), candidates: [String(userId)] };
+  const primary = (row.convex_user_id && String(row.convex_user_id).trim()) || String(row.id);
+  const candidates = Array.from(
+    new Set([primary, String(row.id), row.email ? String(row.email).trim().toLowerCase() : ''].filter(Boolean))
+  );
+  return { primary, candidates };
+});
 
 // Seed default users if missing (e.g. serverless cold start)
 (function seedDefaultUsers() {
@@ -989,7 +1005,8 @@ function ensureUserFilesAndFoldersSeeded(userId) {
     ];
 
     const getFolderByName = db.prepare('SELECT id FROM user_folders WHERE user_id = ? AND LOWER(name) = LOWER(?)');
-    const insertFolder = db.prepare('INSERT INTO user_folders (id, user_id, name, parent_id, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)');
+    const getFolderById = db.prepare('SELECT user_id FROM user_folders WHERE id = ?');
+    const insertFolder = db.prepare('INSERT OR IGNORE INTO user_folders (id, user_id, name, parent_id, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)');
 
     const idMap = {};
     for (const f of folderDefs) {
@@ -997,8 +1014,10 @@ function ensureUserFilesAndFoldersSeeded(userId) {
       if (existing) {
         idMap[f.id] = existing.id;
       } else {
-        insertFolder.run(f.id, userId, f.name, now, now);
-        idMap[f.id] = f.id;
+        const taken = getFolderById.get(f.id);
+        const scopedId = taken && Number(taken.user_id) !== Number(userId) ? `${f.id}-u${userId}` : f.id;
+        insertFolder.run(scopedId, userId, f.name, now, now);
+        idMap[f.id] = scopedId;
       }
     }
 
@@ -1061,19 +1080,16 @@ function ensureUserFilesAndFoldersSeeded(userId) {
       { folderId: null, name: 'Q4 Roadmap & Milestone Review.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx', size: 102400 }
     ];
 
-    const checkFile = db.prepare('SELECT id FROM user_files WHERE user_id = ? AND name = ?');
     const insertFile = db.prepare(`
-      INSERT INTO user_files (id, user_id, folder_id, name, mime_type, size, extension, url, public_id, resource_type, visibility, uploaded_by, data_base64, created_at)
+      INSERT OR IGNORE INTO user_files (id, user_id, folder_id, name, mime_type, size, extension, url, public_id, resource_type, visibility, uploaded_by, data_base64, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, '', '', 'raw', 'coordinators', 'Admin', '', ?)
     `);
 
     for (let i = 0; i < sampleFiles.length; i++) {
       const f = sampleFiles[i];
-      if (!checkFile.get(userId, f.name)) {
-        const fileId = 'file-seed-' + (i + 1) + '-' + userId;
-        const targetFolder = f.folderId ? (idMap[f.folderId] || f.folderId) : null;
-        insertFile.run(fileId, userId, targetFolder, f.name, f.mime, f.size, f.ext, now - (i * 60000));
-      }
+      const fileId = 'file-seed-' + (i + 1) + '-' + userId;
+      const targetFolder = f.folderId ? (idMap[f.folderId] || f.folderId) : null;
+      insertFile.run(fileId, userId, targetFolder, f.name, f.mime, f.size, f.ext, now - (i * 60000));
     }
   } catch (err) {
     console.error('Failed to seed default user files and folders:', err);
@@ -1091,7 +1107,11 @@ function attachConvexSync(target, promise) {
 }
 
 export async function hydrateUserFilesAndFoldersFromConvex(userId) {
-  if (userId == null || config.isTest) return;
+  if (userId == null) return;
+  // Seed baseline folders & files by primary key FIRST (INSERT OR IGNORE),
+  // so Convex hydration below always wins and overlays moved/deleted state!
+  ensureUserFilesAndFoldersSeeded(userId);
+  if (config.isTest) return;
   try {
     const [remoteFolders, remoteFiles] = await Promise.all([
       fetchFoldersFromConvex(userId),
@@ -1277,8 +1297,9 @@ function toPublicUserFile(r) {
 
 export function listUserFiles(userId) {
   if (userId == null) return [];
+  ensureUserFilesAndFoldersSeeded(userId);
   return db
-    .prepare('SELECT id, folder_id, name, mime_type, size, visibility, uploaded_by, url, created_at FROM user_files WHERE user_id = ? ORDER BY created_at DESC')
+    .prepare("SELECT id, folder_id, name, mime_type, size, visibility, uploaded_by, url, created_at FROM user_files WHERE user_id = ? AND visibility != '__deleted__' ORDER BY created_at DESC")
     .all(userId)
     .map(toPublicUserFile);
 }
@@ -1325,33 +1346,84 @@ export function createUserFile(userId, file) {
 
 export function getUserFile(userId, fileId) {
   if (userId == null) throw forbidden();
+  ensureUserFilesAndFoldersSeeded(userId);
   return db.prepare('SELECT * FROM user_files WHERE id = ? AND user_id = ?').get(String(fileId || ''), userId) || null;
+}
+
+export function getUserFileByIdAnyUser(fileId) {
+  return db.prepare('SELECT * FROM user_files WHERE id = ?').get(String(fileId || '')) || null;
 }
 
 export function moveUserFile(userId, fileId, folderId) {
   if (userId == null) throw forbidden();
+  ensureUserFilesAndFoldersSeeded(userId);
+  const fid = String(fileId || '');
   const dest = folderId ? String(folderId).trim() : null;
   const changes = db.prepare('UPDATE user_files SET folder_id = ? WHERE id = ? AND user_id = ?')
-    .run(dest, String(fileId || ''), userId).changes;
-  const result = { moved: changes > 0, fileId, folderId: dest };
+    .run(dest, fid, userId).changes;
+  const result = { moved: changes > 0, fileId: fid, folderId: dest };
   if (changes > 0) {
-    attachConvexSync(result, moveFileInConvex(fileId, dest, userId).catch(() => null));
+    const updatedRow = db.prepare('SELECT * FROM user_files WHERE id = ? AND user_id = ?').get(fid, userId);
+    if (updatedRow) {
+      // Upsert full file row to Convex (instead of patch-only moveFile) so seeded or
+      // pre-sync files also persist their new folderId across Vercel serverless instances!
+      const syncPromise = syncFileToConvex({
+        id: updatedRow.id,
+        folderId: dest,
+        name: updatedRow.name,
+        mimeType: updatedRow.mime_type,
+        size: updatedRow.size,
+        extension: updatedRow.extension,
+        url: updatedRow.url,
+        publicId: updatedRow.public_id,
+        resourceType: updatedRow.resource_type,
+        visibility: updatedRow.visibility,
+        uploadedBy: updatedRow.uploaded_by,
+        createdAt: updatedRow.created_at,
+        updatedAt: Date.now()
+      }, userId).catch(() => null);
+      attachConvexSync(result, syncPromise);
+    }
   }
   return result;
 }
 
 export function deleteUserFile(userId, fileId) {
   if (userId == null) throw forbidden();
-  const existing = db.prepare('SELECT id, name, public_id, resource_type FROM user_files WHERE id = ? AND user_id = ?')
+  ensureUserFilesAndFoldersSeeded(userId);
+  const existing = db.prepare("SELECT * FROM user_files WHERE id = ? AND user_id = ? AND visibility != '__deleted__'")
     .get(String(fileId || ''), userId);
   if (!existing) return null;
-  db.prepare('DELETE FROM user_files WHERE id = ? AND user_id = ?').run(existing.id, userId);
+  const isSeeded = String(existing.id).startsWith('file-seed-');
+  if (isSeeded) {
+    // Tombstone seeded file so cold Vercel instances never resurrect it
+    db.prepare("UPDATE user_files SET visibility = '__deleted__' WHERE id = ? AND user_id = ?").run(existing.id, userId);
+  } else {
+    db.prepare('DELETE FROM user_files WHERE id = ? AND user_id = ?').run(existing.id, userId);
+  }
   const result = {
     id: existing.id,
     name: existing.name,
     publicId: existing.public_id || '',
     resourceType: existing.resource_type || 'image'
   };
+  if (isSeeded) {
+    return attachConvexSync(result, syncFileToConvex({
+      id: existing.id,
+      folderId: existing.folder_id || null,
+      name: existing.name,
+      mimeType: existing.mime_type,
+      size: existing.size,
+      extension: existing.extension,
+      url: existing.url,
+      publicId: existing.public_id,
+      resourceType: existing.resource_type,
+      visibility: '__deleted__',
+      uploadedBy: existing.uploaded_by,
+      createdAt: existing.created_at,
+      updatedAt: Date.now()
+    }, userId).catch(() => false));
+  }
   return attachConvexSync(result, deleteFileFromConvex(existing.id, userId).catch(() => false));
 }
 
@@ -1439,38 +1511,41 @@ db.exec(`
   );
 `);
 
-/** Returns the saved quotation object, or null when the user has none yet. */
+/** Returns the saved quotation object, with Convex as the cross-device source of truth. */
 export async function getUserQuotation(userId) {
   if (userId == null) return null;
+  let local = null;
   const row = db.prepare('SELECT data_json, updated_at FROM user_quotations WHERE user_id = ?').get(userId);
   if (row) {
     try {
       const parsed = JSON.parse(row.data_json);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return { data: parsed, updatedAt: row.updated_at };
+        local = { data: parsed, updatedAt: Number(row.updated_at) || 0 };
       }
-    } catch {
-      // fall through to Convex hydration
+    } catch {}
+  }
+
+  // Always check Convex first when online so edits from other devices appear immediately.
+  if (!config.isTest) {
+    try {
+      const remote = await getQuotationFromConvex(userId);
+      const qData = remote && remote.data ? remote.data : remote;
+      if (qData && typeof qData === 'object' && !Array.isArray(qData) && Array.isArray(qData.items)) {
+        const remoteTs = Number((remote && remote.updatedAt) || qData.updatedAt || Date.now());
+        if (!local || remoteTs >= local.updatedAt) {
+          db.prepare(`
+            INSERT INTO user_quotations (user_id, data_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
+          `).run(userId, JSON.stringify(qData), remoteTs);
+          return { data: qData, updatedAt: remoteTs };
+        }
+      }
+    } catch (err) {
+      console.warn('[db] getQuotationFromConvex fallback to local SQLite:', err.message);
     }
   }
 
-  // Cold local cache / missing SQLite row: hydrate from Convex if available.
-  try {
-    const remote = await getQuotationFromConvex(userId);
-    const qData = remote && remote.data ? remote.data : remote;
-    if (qData && typeof qData === 'object' && !Array.isArray(qData) && Array.isArray(qData.items)) {
-      const now = Number((remote && remote.updatedAt) || qData.updatedAt || Date.now());
-      db.prepare(`
-        INSERT INTO user_quotations (user_id, data_json, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
-      `).run(userId, JSON.stringify(qData), now);
-      return { data: qData, updatedAt: now };
-    }
-  } catch {
-    // Convex unavailable or not configured — treat as no saved quotation.
-  }
-
-  return null;
+  return local;
 }
 
 export async function saveUserQuotation(userId, data) {
@@ -1513,37 +1588,40 @@ db.exec(`
   );
 `);
 
-/** Returns the saved invoice object, or null when the user has none yet. */
+/** Returns the saved invoice object, with Convex as the cross-device source of truth. */
 export async function getUserInvoice(userId) {
   if (userId == null) return null;
+  let local = null;
   const row = db.prepare('SELECT data_json, updated_at FROM user_invoices WHERE user_id = ?').get(userId);
   if (row) {
     try {
       const parsed = JSON.parse(row.data_json);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return { data: parsed, updatedAt: row.updated_at };
+        local = { data: parsed, updatedAt: Number(row.updated_at) || 0 };
       }
-    } catch {
-      // fall through to Convex hydration
+    } catch {}
+  }
+
+  if (!config.isTest) {
+    try {
+      const remote = await getInvoiceFromConvex(userId);
+      const invData = remote && remote.data ? remote.data : remote;
+      if (invData && typeof invData === 'object' && !Array.isArray(invData) && Array.isArray(invData.items)) {
+        const remoteTs = Number((remote && remote.updatedAt) || invData.updatedAt || Date.now());
+        if (!local || remoteTs >= local.updatedAt) {
+          db.prepare(`
+            INSERT INTO user_invoices (user_id, data_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
+          `).run(userId, JSON.stringify(invData), remoteTs);
+          return { data: invData, updatedAt: remoteTs };
+        }
+      }
+    } catch (err) {
+      console.warn('[db] getInvoiceFromConvex fallback to local SQLite:', err.message);
     }
   }
 
-  try {
-    const remote = await getInvoiceFromConvex(userId);
-    const invData = remote && remote.data ? remote.data : remote;
-    if (invData && typeof invData === 'object' && !Array.isArray(invData) && Array.isArray(invData.items)) {
-      const now = Number((remote && remote.updatedAt) || invData.updatedAt || Date.now());
-      db.prepare(`
-        INSERT INTO user_invoices (user_id, data_json, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
-      `).run(userId, JSON.stringify(invData), now);
-      return { data: invData, updatedAt: now };
-    }
-  } catch {
-    // Convex unavailable or not configured — treat as no saved invoice.
-  }
-
-  return null;
+  return local;
 }
 
 export async function saveUserInvoice(userId, data) {
@@ -1586,37 +1664,40 @@ db.exec(`
   );
 `);
 
-/** Returns the saved receipt object, or null when the user has none yet. */
+/** Returns the saved receipt object, with Convex as the cross-device source of truth. */
 export async function getUserReceipt(userId) {
   if (userId == null) return null;
+  let local = null;
   const row = db.prepare('SELECT data_json, updated_at FROM user_receipts WHERE user_id = ?').get(userId);
   if (row) {
     try {
       const parsed = JSON.parse(row.data_json);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return { data: parsed, updatedAt: row.updated_at };
+        local = { data: parsed, updatedAt: Number(row.updated_at) || 0 };
       }
-    } catch {
-      // fall through to Convex hydration
+    } catch {}
+  }
+
+  if (!config.isTest) {
+    try {
+      const remote = await getReceiptFromConvex(userId);
+      const rcpData = remote && remote.data ? remote.data : remote;
+      if (rcpData && typeof rcpData === 'object' && !Array.isArray(rcpData) && Array.isArray(rcpData.items)) {
+        const remoteTs = Number((remote && remote.updatedAt) || rcpData.updatedAt || Date.now());
+        if (!local || remoteTs >= local.updatedAt) {
+          db.prepare(`
+            INSERT INTO user_receipts (user_id, data_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
+          `).run(userId, JSON.stringify(rcpData), remoteTs);
+          return { data: rcpData, updatedAt: remoteTs };
+        }
+      }
+    } catch (err) {
+      console.warn('[db] getReceiptFromConvex fallback to local SQLite:', err.message);
     }
   }
 
-  try {
-    const remote = await getReceiptFromConvex(userId);
-    const rcpData = remote && remote.data ? remote.data : remote;
-    if (rcpData && typeof rcpData === 'object' && !Array.isArray(rcpData) && Array.isArray(rcpData.items)) {
-      const now = Number((remote && remote.updatedAt) || rcpData.updatedAt || Date.now());
-      db.prepare(`
-        INSERT INTO user_receipts (user_id, data_json, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
-      `).run(userId, JSON.stringify(rcpData), now);
-      return { data: rcpData, updatedAt: now };
-    }
-  } catch {
-    // Convex unavailable or not configured — treat as no saved receipt.
-  }
-
-  return null;
+  return local;
 }
 
 export async function saveUserReceipt(userId, data) {
@@ -1661,33 +1742,36 @@ db.exec(`
 
 export async function getUserNotepad(userId) {
   if (userId == null) return null;
+  let local = null;
   const row = db.prepare('SELECT notes_json, updated_at FROM user_notepads WHERE user_id = ?').get(userId);
   if (row) {
     try {
       const parsed = JSON.parse(row.notes_json);
       if (Array.isArray(parsed)) {
-        return { notes: parsed, updatedAt: row.updated_at };
+        local = { notes: parsed, updatedAt: Number(row.updated_at) || 0 };
       }
-    } catch {
-      // fall through to Convex hydration
+    } catch {}
+  }
+
+  if (!config.isTest) {
+    try {
+      const remote = await getNotepadFromConvex(userId);
+      if (remote && Array.isArray(remote.notes)) {
+        const remoteTs = Number(remote.updatedAt || Date.now());
+        if (!local || remoteTs >= local.updatedAt) {
+          db.prepare(`
+            INSERT INTO user_notepads (user_id, notes_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET notes_json = excluded.notes_json, updated_at = excluded.updated_at
+          `).run(userId, JSON.stringify(remote.notes), remoteTs);
+          return { notes: remote.notes, updatedAt: remoteTs };
+        }
+      }
+    } catch (err) {
+      console.warn('[db] getNotepadFromConvex fallback to local SQLite:', err.message);
     }
   }
 
-  try {
-    const remote = await getNotepadFromConvex(userId);
-    if (remote && Array.isArray(remote.notes)) {
-      const now = Number(remote.updatedAt || Date.now());
-      db.prepare(`
-        INSERT INTO user_notepads (user_id, notes_json, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET notes_json = excluded.notes_json, updated_at = excluded.updated_at
-      `).run(userId, JSON.stringify(remote.notes), now);
-      return { notes: remote.notes, updatedAt: now };
-    }
-  } catch {
-    // Convex unavailable — return empty
-  }
-
-  return null;
+  return local;
 }
 
 export async function saveUserNotepad(userId, notes) {

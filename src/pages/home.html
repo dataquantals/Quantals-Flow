@@ -1,1137 +1,442 @@
 ---
-title: QuantalFlow — Human Collaboration at the Speed of AI
-description: The online visual canvas designed for teams and AI agents to think, plan, and build together.
+title: QuantalFlow: Turn Claude or ChatGPT output into a shared board
+description: Paste Claude or ChatGPT output into QuantalFlow and edit it together with your class or team.
 route: /
 layout: raw
 ---
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>QuantalFlow — Human Collaboration at the Speed of AI</title>
-  <meta name="description" content="The online visual canvas designed for teams and AI agents to think, plan, and build together—across whiteboards, diagrams, flowcharts, Mermaid, Kanban boards, timelines, mind maps, docs, and slides.">
-  <link rel="canonical" href="{{CANONICAL}}">
-  <link rel="manifest" href="/manifest.json">
-  <link rel="icon" href="/assets/img/favicon.ico" sizes="16x16 32x32 48x48">
-  <link rel="icon" type="image/png" href="/assets/img/favicon-192.png" sizes="192x192">
-  <link rel="icon" type="image/png" href="/assets/img/favicon.png" sizes="512x512">
-  <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
-  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
-globalThis.tailwind = globalThis.tailwind || {};
-globalThis.tailwind.config = {
-  darkMode: 'class',
-  theme: {
-    extend: {
-      colors: {
-        'brand-coral': '#E85A3C',
-        'brand-navy': '#161B33',
-        'plum-footer': '#2B1E36',
-        'on-plum-footer': '#F5F2F7',
-        'plum-footer-muted': '#C4B7CE',
-        'success': '#1B7A43',
-        'on-success': '#FFFFFF',
-        'light-primary': '#AB2E14',
-        'light-on-primary': '#FFFFFF',
-        'light-primary-container': '#CD472B',
-        'light-on-primary-container': '#FFFBFF',
-        'light-secondary': '#685874',
-        'light-on-secondary': '#FFFFFF',
-        'light-secondary-container': '#F0DBFC',
-        'light-on-secondary-container': '#6E5E7A',
-        'light-tertiary': '#006576',
-        'light-on-tertiary': '#FFFFFF',
-        'light-tertiary-container': '#008095',
-        'light-on-tertiary-container': '#F9FDFF',
-        'light-error': '#BA1A1A',
-        'light-on-error': '#FFFFFF',
-        'light-error-container': '#FFDAD6',
-        'light-on-error-container': '#93000A',
-        'light-background': '#FAF9F8',
-        'light-on-background': '#1A1C1C',
-        'light-surface': '#FAF9F8',
-        'light-surface-dim': '#DADAD9',
-        'light-surface-bright': '#FAF9F8',
-        'light-surface-container-lowest': '#FFFFFF',
-        'light-surface-container-low': '#F4F3F2',
-        'light-surface-container': '#EEEEED',
-        'light-surface-container-high': '#E9E8E7',
-        'light-surface-container-highest': '#E3E2E1',
-        'light-on-surface': '#1A1C1C',
-        'light-surface-variant': '#FEDBD3',
-        'light-on-surface-variant': '#59413C',
-        'light-outline': '#8D716A',
-        'light-outline-variant': '#E1BFB8',
-        'light-inverse-surface': '#2F3130',
-        'light-inverse-on-surface': '#F1F0EF',
-        'light-inverse-primary': '#FFB4A4',
-        'light-shadow': '#000000',
-        'light-scrim': '#000000',
-        'dark-primary': '#FFB4A4',
-        'dark-on-primary': '#640E00',
-        'dark-primary-container': '#F36243',
-        'dark-on-primary-container': '#480700',
-        'dark-secondary': '#D3BFDF',
-        'dark-on-secondary': '#392B44',
-        'dark-secondary-container': '#544660',
-        'dark-on-secondary-container': '#C8B5D4',
-        'dark-tertiary': '#67D5EF',
-        'dark-on-tertiary': '#003640',
-        'dark-tertiary-container': '#1C9EB6',
-        'dark-on-tertiary-container': '#00262D',
-        'dark-error': '#FFB4AB',
-        'dark-on-error': '#690005',
-        'dark-error-container': '#93000A',
-        'dark-on-error-container': '#FFDAD6',
-        'dark-background': '#121413',
-        'dark-on-background': '#E3E2E1',
-        'dark-surface': '#121413',
-        'dark-surface-dim': '#121413',
-        'dark-surface-bright': '#383939',
-        'dark-surface-container-lowest': '#0D0E0E',
-        'dark-surface-container-low': '#1A1C1C',
-        'dark-surface-container': '#1E2020',
-        'dark-surface-container-high': '#292A2A',
-        'dark-surface-container-highest': '#343535',
-        'dark-on-surface': '#E3E2E1',
-        'dark-surface-variant': '#59413C',
-        'dark-on-surface-variant': '#E1BFB8',
-        'dark-outline': '#A88A83',
-        'dark-outline-variant': '#59413C',
-        'dark-inverse-surface': '#E3E2E1',
-        'dark-inverse-on-surface': '#2F3130',
-        'dark-inverse-primary': '#AE3117',
-        'dark-shadow': '#000000',
-        'dark-scrim': '#000000',
-      },
-      borderRadius: {
-        'sm': '4px',
-        'DEFAULT': '8px',
-        'md': '12px',
-        'lg': '16px',
-        'xl': '24px',
-        'full': '9999px',
-      },
-      spacing: {
-        'gutter-xs': '4px',
-        'gutter-sm': '8px',
-        'gutter-md': '16px',
-        'gutter-lg': '24px',
-        'gutter-xl': '32px',
-        'section': '80px',
-        'section-sm': '48px',
-        'page-margin': '24px',
-      },
-      fontFamily: {
-        'display': ['"Red Hat Display"', 'sans-serif'],
-        'headline': ['"Red Hat Display"', 'sans-serif'],
-        'title': ['"Instrument Sans"', 'sans-serif'],
-        'body': ['"Instrument Sans"', 'sans-serif'],
-        'label': ['"Instrument Sans"', 'sans-serif'],
-      },
-      fontSize: {
-        'display-lg': ['56px', { lineHeight: '64px', letterSpacing: '-1.2px', fontWeight: '700' }],
-        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.6px', fontWeight: '700' }],
-        'display-md': ['44px', { lineHeight: '52px', letterSpacing: '-0.8px', fontWeight: '700' }],
-        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '700' }],
-        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
-        'headline-lg-mobile': ['26px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '700' }],
-        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '600' }],
-        'headline-sm': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '600' }],
-        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
-        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
-        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
-        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
-        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '600' }],
-        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.8px', fontWeight: '600' }],
-      },
-      transitionDuration: {
-        'state-change': '120ms',
-        'surface-enter': '240ms',
-        'surface-exit': '160ms',
-      },
-      transitionDelay: {
-        'state-change': '0ms',
-        'surface-enter': '0ms',
-        'surface-exit': '0ms',
-      },
-      transitionTimingFunction: {
-        'state-change': 'ease-out',
-        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
-        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
-      },
-    },
-  },
-};
-if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
-</script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Red+Hat+Display:wght@600;700&amp;family=Spline+Sans+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
-  <style>
-    html { scroll-behavior: smooth; }
-    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
-      display: inline-block;
-      width: 1em;
-      height: 1em;
-      line-height: 1 !important;
-      box-sizing: content-box;
-      overflow: hidden;
-      white-space: nowrap;
-      direction: ltr;
-      vertical-align: middle;
-    }
-
-    @keyframes qf-fade-up {
-      from {
-        opacity: 0;
-        transform: translateY(14px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    @keyframes qf-hero-zoom {
-      from {
-        transform: scale(1.05);
-      }
-      to {
-        transform: scale(1);
-      }
-    }
-
-    @keyframes qf-panel-in {
-      from {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    .qf-animate-hero {
-      animation: qf-fade-up 520ms cubic-bezier(0.2, 0, 0, 1) both;
-    }
-    .qf-delay-1 { animation-delay: 70ms; }
-    .qf-delay-2 { animation-delay: 140ms; }
-    .qf-delay-3 { animation-delay: 210ms; }
-    .qf-delay-4 { animation-delay: 280ms; }
-
-    .qf-hero-media {
-      animation: qf-hero-zoom 1200ms cubic-bezier(0.2, 0, 0, 1) both;
-    }
-
-    .qf-panel-animate {
-      animation: qf-panel-in 240ms cubic-bezier(0.2, 0, 0, 1) both;
-    }
-
-    .qf-card-lift {
-      transition: transform 240ms cubic-bezier(0.2, 0, 0, 1), box-shadow 240ms cubic-bezier(0.2, 0, 0, 1);
-    }
-    .qf-card-lift:hover {
-      transform: translateY(-4px);
-    }
-
-    @keyframes qf-float-slow {
-      0%, 100% {
-        transform: translate3d(0, 0, 0);
-      }
-      50% {
-        transform: translate3d(0, -8px, 0);
-      }
-    }
-
-    @keyframes qf-float-alt {
-      0%, 100% {
-        transform: translate3d(0, 0, 0);
-      }
-      50% {
-        transform: translate3d(6px, -6px, 0);
-      }
-    }
-
-    @keyframes qf-dash-flow {
-      to {
-        stroke-dashoffset: -48;
-      }
-    }
-
-    @keyframes qf-grid-drift {
-      0% {
-        transform: translate3d(0, 0, 0);
-      }
-      100% {
-        transform: translate3d(24px, 24px, 0);
-      }
-    }
-
-    .qf-float-slow {
-      animation: qf-float-slow 5.5s ease-in-out infinite;
-    }
-    .qf-float-alt {
-      animation: qf-float-alt 6.5s ease-in-out infinite;
-    }
-    .qf-dash-flow {
-      stroke-dasharray: 6 6;
-      animation: qf-dash-flow 3.2s linear infinite;
-    }
-    .qf-grid-drift {
-      animation: qf-grid-drift 18s linear infinite;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      html { scroll-behavior: auto; }
-      .qf-animate-hero,
-      .qf-hero-media,
-      .qf-panel-animate,
-      .qf-float-slow,
-      .qf-float-alt,
-      .qf-dash-flow,
-      .qf-grid-drift {
-        animation: none !important;
-      }
-      .qf-card-lift,
-      .qf-card-lift:hover {
-        transition: none !important;
-        transform: none !important;
-      }
-    }
-  </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuantalFlow: Turn Claude or ChatGPT output into a shared board</title>
+  <meta name="description" content="Paste Claude or ChatGPT output into QuantalFlow and edit it together with your class or team." />
+  <link rel="canonical" href="[REPLACE: production domain]" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/assets/img/favicon.ico" sizes="16x16 32x32 48x48" />
+  <link rel="icon" type="image/png" href="/assets/img/favicon-192.png" sizes="192x192" />
+  <link rel="icon" type="image/png" href="/assets/img/favicon.png" sizes="512x512" />
+  <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/css/home.css" />
 </head>
-<body class="bg-light-surface text-light-on-surface font-body antialiased selection:bg-light-surface-variant selection:text-light-primary">
-  <div id="top" class="min-h-screen flex flex-col">
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-    <!-- Top Navigation -->
-    <header class="header sticky top-0 z-40 bg-light-surface-container-lowest/95 backdrop-blur border-b border-light-outline-variant">
-      <div class="max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl h-20 flex items-center justify-between gap-gutter-lg">
-        <a href="/" class="flex items-center gap-gutter-sm shrink-0">
-          <img src="/assets/img/logo.png" alt="QuantalFlow logo" class="w-8 h-8 rounded object-contain">
-          <span class="font-headline text-headline-sm text-light-on-surface" data-design-text-token="headline-sm">QuantalFlow</span>
+  <header class="header">
+    <div class="header__inner">
+      <a href="/" class="brand">
+        <img src="/assets/img/logo.png" alt="QuantalFlow" class="brand__logo" width="28" height="28" />
+        <span>QuantalFlow</span>
+      </a>
+
+      <nav aria-label="Primary navigation" class="nav">
+        <a href="#intelligent-canvas" class="nav__link">Product</a>
+        <a href="#comparison" class="nav__link">Compare</a>
+        <a href="#walkthrough" class="nav__link">Walkthrough</a>
+        <a href="/resources/templates/" class="nav__link">Templates</a>
+        <a href="/pricing/" class="nav__link">Pricing</a>
+      </nav>
+
+      <div class="header__actions">
+        <a href="/login/" id="home-login-link" class="header__login">Login</a>
+        <a href="/get-started/" id="home-cta-link" class="btn btn--primary">
+          <span id="home-cta-label">Get Started Free</span>
         </a>
-
-        <nav aria-label="Primary navigation" class="hidden lg:flex items-center gap-gutter-xl">
-          <a href="#canvas" class="font-label text-label-lg text-light-on-surface-variant hover:text-light-primary transition-colors duration-state-change" data-design-text-token="label-lg">Product</a>
-          <a href="#audiences" class="font-label text-label-lg text-light-on-surface-variant hover:text-light-primary transition-colors duration-state-change" data-design-text-token="label-lg">Solutions</a>
-          <a href="#capabilities" class="font-label text-label-lg text-light-on-surface-variant hover:text-light-primary transition-colors duration-state-change" data-design-text-token="label-lg">MCP Agents</a>
-          <a href="/resources/templates/" class="font-label text-label-lg text-light-on-surface-variant hover:text-light-primary transition-colors duration-state-change" data-design-text-token="label-lg">Templates</a>
-          <a href="/pricing/" class="font-label text-label-lg text-light-on-surface-variant hover:text-light-primary transition-colors duration-state-change" data-design-text-token="label-lg">Pricing</a>
-        </nav>
-
-        <div class="flex items-center gap-gutter-md shrink-0">
-          <a href="/login/" id="home-login-link" class="hidden sm:inline-flex font-label text-label-lg text-light-on-surface hover:text-light-primary transition-colors duration-state-change px-gutter-sm py-2" data-design-text-token="label-lg">Login</a>
-          <a href="/get-started/" id="home-cta-link" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2">
-            <span id="home-cta-label" data-design-text-token="label-lg">Get Started Free</span>
-          </a>
-        </div>
-      </div>
-    </header>
-
-    <main id="main" class="flex-1">
-
-      <!-- Full-Bleed Editorial Hero -->
-      <section id="get-started" class="relative overflow-hidden bg-brand-navy">
-        <span id="signup" class="sr-only" aria-hidden="true"></span>
-        <img src="https://lh3.googleusercontent.com/aida/ALJJyrAqWvFI72TNjUSCKcwMhCL6_gMdXutfMktfjosNYd0veflurvMxyI72x9Ilyjj6NIVeJ73ljXVjE1A9JZCXaNLrR_6HW-xmfdRE3ladzGxOYXXrvo7873v8URmJ1WDY6pvopqDr5-iAaskqfAV294ZKp_l-3ruRidEKUyy2ZzKhV_saEuy51KJsVg5cjJEXUctldcef01NzRNQH_YqQ4Vu2hI6FoN7OVub97UMnCjdTJTZmTfTZdfdganM" alt="Product and strategy team collaborating in a bright studio" onerror="this.style.display='none'" class="qf-hero-media absolute inset-0 w-full h-full object-cover object-center">
-        <div class="absolute inset-0 bg-gradient-to-r from-brand-navy/95 via-brand-navy/85 to-brand-navy/70"></div>
-
-        <!-- Subtle Animated Background Grid -->
-        <div class="pointer-events-none absolute -inset-6 opacity-20 qf-grid-drift" aria-hidden="true">
-          <svg class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <pattern id="hero-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle cx="2" cy="2" r="1.2" fill="currentColor" class="text-on-plum-footer"></circle>
-              </pattern>
-            </defs>
-            <rect width="100%" height="100%" fill="url(#hero-dot-grid)"></rect>
-          </svg>
-        </div>
-
-        <div class="relative z-10 max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl py-section lg:py-28">
-          <div class="max-w-2xl flex flex-col gap-gutter-lg">
-            <h1 class="qf-animate-hero qf-delay-1 font-headline text-display-lg-mobile lg:text-display-lg text-light-on-primary text-balance" data-design-text-token="display-lg">
-              Human collaboration at the speed of AI
-            </h1>
-
-            <p class="qf-animate-hero qf-delay-2 font-body text-body-lg text-on-plum-footer text-pretty max-w-xl" data-design-text-token="body-lg">
-              The online visual canvas designed for teams and AI agents to think, plan, and build together—across whiteboards, diagrams, flowcharts, Mermaid, Kanban boards, timelines, mind maps, docs, and slides.
-            </p>
-
-            <form id="hero-signup-form" class="qf-animate-hero qf-delay-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm max-w-lg pt-gutter-xs">
-              <label class="sr-only" for="hero-email">Work or school email</label>
-              <div class="relative flex-1 flex items-center">
-                <span aria-hidden="true" class="material-symbols-outlined text-[20px] text-light-outline absolute left-3.5 pointer-events-none">mail</span>
-                <input id="hero-email" name="email" type="email" required placeholder="Enter your work or school email" autocomplete="email" class="w-full rounded pl-11 pr-gutter-md py-3.5 bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface placeholder:text-light-outline font-body text-body-md focus:border-light-primary focus:ring-2 focus:ring-light-primary/30 focus:outline-none">
-              </div>
-              <button type="submit" id="hero-signup-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-on-primary shrink-0">
-                <span data-design-text-token="label-lg">Get Started Free</span>
-              </button>
-            </form>
-
-            <div id="hero-signup-feedback" class="hidden qf-panel-animate px-gutter-md py-2.5 rounded bg-success text-on-success font-body text-body-sm max-w-lg" role="status">
-              Workspace invite link sent — check your inbox to launch your first board.
-            </div>
-
-            <p class="qf-animate-hero qf-delay-4 font-body text-body-sm text-on-plum-footer" data-design-text-token="body-sm">
-              Free forever for individuals &amp; classrooms · No credit card required
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Centered Intro + Interactive Canvas Showcase -->
-      <section id="canvas" class="relative overflow-hidden py-section-sm lg:py-section bg-light-surface">
-        <span id="intelligent-canvas" class="sr-only" aria-hidden="true"></span>
-        <div class="pointer-events-none absolute -inset-6 opacity-35 qf-grid-drift" aria-hidden="true">
-          <svg class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <pattern id="canvas-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle cx="2" cy="2" r="1" fill="currentColor" class="text-light-outline-variant"></circle>
-              </pattern>
-            </defs>
-            <rect width="100%" height="100%" fill="url(#canvas-dot-grid)"></rect>
-          </svg>
-        </div>
-        <div class="relative z-10 max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl flex flex-col gap-gutter-xl">
-          <div class="max-w-3xl mx-auto text-center flex flex-col items-center gap-gutter-md">
-            <h2 class="font-headline text-display-md-mobile lg:text-display-md text-light-on-surface text-balance" data-design-text-token="display-md">
-              Turn scattered docs and prompts into <span class="text-light-primary">shared direction</span>
-            </h2>
-            <p class="font-body text-body-lg text-light-on-surface-variant text-pretty max-w-2xl" data-design-text-token="body-lg">
-              Pull outputs from Claude, ChatGPT, or Cursor directly onto one multiplayer board. Map workflows, run live workshops, and ship faster together.
-            </p>
-            <div class="flex flex-wrap items-center justify-center gap-gutter-md pt-gutter-xs">
-              <a href="/app/" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change hover:bg-light-primary-container">
-                <span data-design-text-token="label-lg">Launch a Free Board</span>
-              </a>
-              <a href="#capabilities" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-lg transition-colors duration-state-change hover:bg-light-surface-container-low">
-                <span data-design-text-token="label-lg">Explore Capabilities</span>
-              </a>
-            </div>
-            <div class="pt-gutter-sm flex flex-wrap items-center justify-center gap-2">
-              <span class="px-3 py-1 rounded-full bg-light-surface-variant text-light-primary font-label text-label-sm" data-design-text-token="label-sm">Whiteboards</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Diagrams</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Flowcharts</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Mermaid</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Kanban Boards</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Timelines</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Mind Maps</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Docs</span>
-              <span class="px-3 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Slides</span>
-            </div>
-          </div>
-
-          <!-- Interactive Tabbed Canvas Preview -->
-          <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal" class="flex flex-col items-center gap-gutter-lg">
-            <div role="tablist" aria-label="Canvas capabilities" class="inline-flex flex-wrap items-center justify-center gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container-low border border-light-outline-variant">
-              <button type="button" role="tab" id="tab-canvas" aria-selected="true" aria-controls="panel-canvas" tabindex="0" onclick="switchCanvasTab('canvas')" class="canvas-tab px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest text-light-primary shadow-sm font-label text-label-lg transition-colors duration-state-change">
-                <span data-design-text-token="label-lg">Visual Workflows</span>
-              </button>
-              <button type="button" role="tab" id="tab-mcp" aria-selected="false" aria-controls="panel-mcp" tabindex="-1" onclick="switchCanvasTab('mcp')" class="canvas-tab px-gutter-md py-gutter-sm rounded text-light-on-surface-variant hover:text-light-on-surface font-label text-label-lg transition-colors duration-state-change">
-                <span data-design-text-token="label-lg">MCP Agent Server</span>
-              </button>
-              <button type="button" role="tab" id="tab-knowledge" aria-selected="false" aria-controls="panel-knowledge" tabindex="-1" onclick="switchCanvasTab('knowledge')" class="canvas-tab px-gutter-md py-gutter-sm rounded text-light-on-surface-variant hover:text-light-on-surface font-label text-label-lg transition-colors duration-state-change">
-                <span data-design-text-token="label-lg">Knowledge Hub</span>
-              </button>
-            </div>
-
-            <!-- Panel 1: Visual Workflows -->
-            <div role="tabpanel" id="panel-canvas" aria-labelledby="tab-canvas" class="canvas-panel w-full bg-light-surface-container-lowest rounded-xl border border-light-outline-variant shadow-[0_24px_56px_-16px_rgba(26,28,28,0.10)] overflow-hidden">
-              <div class="px-gutter-lg py-gutter-md border-b border-light-outline-variant bg-light-surface-container-low flex items-center justify-between gap-gutter-md">
-                <div class="flex items-center gap-gutter-sm">
-                  <span class="material-symbols-outlined text-[20px] text-light-primary" aria-hidden="true">account_tree</span>
-                  <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Q4 Product Launch · Shared Board</span>
-                </div>
-                <div class="flex items-center gap-gutter-sm">
-                  <span class="px-2.5 py-1 rounded-full bg-light-surface-variant text-light-primary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3 LIVE CURSORS</span>
-                </div>
-              </div>
-              <div class="p-gutter-lg lg:p-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-center bg-light-surface">
-                <div class="lg:col-span-4 flex flex-col gap-gutter-md">
-                  <h3 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Map any process in seconds</h3>
-                  <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                    Turn interview notes, Mermaid syntax, or a plain-English prompt into an editable flowchart, journey map, or sprint timeline.
-                  </p>
-                  <div class="grid grid-cols-2 gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
-                    <div>
-                      <p class="font-headline text-headline-md text-light-primary tabular-nums" data-design-text-token="headline-md">3.6x</p>
-                      <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Faster time to market</p>
-                    </div>
-                    <div>
-                      <p class="font-headline text-headline-md text-light-on-surface tabular-nums" data-design-text-token="headline-md">50%</p>
-                      <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Shorter planning cycles</p>
-                    </div>
-                  </div>
-                </div>
-                <div class="lg:col-span-8 bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-lg grid grid-cols-1 sm:grid-cols-3 gap-gutter-md items-stretch">
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant flex flex-col justify-between gap-gutter-sm">
-                    <div class="flex items-center justify-between">
-                      <span class="font-label text-label-sm uppercase text-light-on-surface-variant" data-design-text-token="label-sm">01 · RESEARCH</span>
-                      <span class="px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm" data-design-text-token="label-sm">Andrey</span>
-                    </div>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Interview Synthesis</p>
-                    <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">14 user transcripts clustered into 3 core themes.</p>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-variant/60 border border-light-primary/30 flex flex-col justify-between gap-gutter-sm">
-                    <div class="flex items-center justify-between">
-                      <span class="font-label text-label-sm uppercase text-light-primary" data-design-text-token="label-sm">02 · WORKFLOW</span>
-                      <span class="px-2 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm" data-design-text-token="label-sm">Aida AI</span>
-                    </div>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Automated Flow Map</p>
-                    <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Generated 6 decision nodes and owner handoffs.</p>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant flex flex-col justify-between gap-gutter-sm">
-                    <div class="flex items-center justify-between">
-                      <span class="font-label text-label-sm uppercase text-light-tertiary" data-design-text-token="label-sm">03 · SHIP</span>
-                      <span class="px-2 py-0.5 rounded-full bg-success text-on-success font-label text-label-sm" data-design-text-token="label-sm">Done</span>
-                    </div>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Sprint 24 Timeline</p>
-                    <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Synced with Jira, GitHub, and Slack.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Panel 2: MCP Agent Server -->
-            <div role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" hidden class="canvas-panel w-full bg-light-surface-container-lowest rounded-xl border border-light-outline-variant shadow-[0_24px_56px_-16px_rgba(26,28,28,0.10)] overflow-hidden">
-              <div class="px-gutter-lg py-gutter-md border-b border-light-outline-variant bg-light-surface-container-low flex items-center justify-between gap-gutter-md">
-                <div class="flex items-center gap-gutter-sm">
-                  <span class="material-symbols-outlined text-[20px] text-light-tertiary" aria-hidden="true">hub</span>
-                  <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">QuantalFlow MCP · Connected Agents</span>
-                </div>
-                <span class="px-2.5 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm" data-design-text-token="label-sm">PROTOCOL READY</span>
-              </div>
-              <div class="p-gutter-lg lg:p-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-center bg-light-surface">
-                <div class="lg:col-span-5 flex flex-col gap-gutter-md">
-                  <h3 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Claude, ChatGPT, and Cursor as teammates</h3>
-                  <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                    Connect your preferred AI tools via QuantalFlow MCP so agents can read board context, draft architecture diagrams, and summarize workshops in place.
-                  </p>
-                </div>
-                <div class="lg:col-span-7 grid grid-cols-2 gap-gutter-md">
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex items-center gap-gutter-md">
-                    <span class="material-symbols-outlined text-[24px] text-light-primary" aria-hidden="true">smart_toy</span>
-                    <div>
-                      <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Claude MCP</p>
-                      <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Reads &amp; structures specs</p>
-                    </div>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex items-center gap-gutter-md">
-                    <span class="material-symbols-outlined text-[24px] text-light-tertiary" aria-hidden="true">terminal</span>
-                    <div>
-                      <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Cursor</p>
-                      <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Syncs system diagrams</p>
-                    </div>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex items-center gap-gutter-md">
-                    <span class="material-symbols-outlined text-[24px] text-light-secondary" aria-hidden="true">auto_awesome</span>
-                    <div>
-                      <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">ChatGPT</p>
-                      <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Brainstorms sticky clusters</p>
-                    </div>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex items-center gap-gutter-md">
-                    <span class="material-symbols-outlined text-[24px] text-success" aria-hidden="true">verified_user</span>
-                    <div>
-                      <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Enterprise Guard</p>
-                      <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Scoped permissions</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Panel 3: Knowledge Hub -->
-            <div role="tabpanel" id="panel-knowledge" aria-labelledby="tab-knowledge" hidden class="canvas-panel w-full bg-light-surface-container-lowest rounded-xl border border-light-outline-variant shadow-[0_24px_56px_-16px_rgba(26,28,28,0.10)] overflow-hidden">
-              <div class="px-gutter-lg py-gutter-md border-b border-light-outline-variant bg-light-surface-container-low flex items-center justify-between gap-gutter-md">
-                <div class="flex items-center gap-gutter-sm">
-                  <span class="material-symbols-outlined text-[20px] text-light-secondary" aria-hidden="true">menu_book</span>
-                  <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Knowledge Hub &amp; Client Operations</span>
-                </div>
-                <span class="px-2.5 py-1 rounded-full bg-light-surface-variant text-light-primary font-label text-label-sm" data-design-text-token="label-sm">ALL-IN-ONE WORKSPACE</span>
-              </div>
-              <div class="p-gutter-lg lg:p-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-center bg-light-surface">
-                <div class="lg:col-span-5 flex flex-col gap-gutter-md">
-                  <h3 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Notes, CRM, and files in one place</h3>
-                  <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                    Connect your visual boards directly to your Knowledge Hub, Note Pad, Files, Quotations, and Invoices without switching tools.
-                  </p>
-                </div>
-                <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex flex-col gap-gutter-xs">
-                    <span class="material-symbols-outlined text-[24px] text-light-primary" aria-hidden="true">sticky_note_2</span>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Note Pad</p>
-                    <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Instant meeting briefs</p>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex flex-col gap-gutter-xs">
-                    <span class="material-symbols-outlined text-[24px] text-light-tertiary" aria-hidden="true">folder_shared</span>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Shared Files</p>
-                    <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Versioned assets</p>
-                  </div>
-                  <div class="p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant flex flex-col gap-gutter-xs">
-                    <span class="material-symbols-outlined text-[24px] text-light-secondary" aria-hidden="true">receipt_long</span>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">CRM &amp; Quotes</p>
-                    <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Client-ready proposals</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Capabilities Split Grid -->
-      <section id="capabilities" class="py-section-sm lg:py-section bg-light-surface-container-lowest border-y border-light-outline-variant">
-        <div class="max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl flex flex-col gap-gutter-xl">
-          <div class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-lg">
-            <div class="max-w-xl flex flex-col gap-gutter-sm">
-              <h2 class="font-headline text-headline-lg-mobile lg:text-headline-lg text-light-on-surface text-balance" data-design-text-token="headline-lg">
-                Everything a modern workspace needs, without the bloat
-              </h2>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg">
-            <div class="qf-card-lift p-gutter-lg rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-gutter-sm">
-              <span class="material-symbols-outlined text-[28px] text-light-primary" aria-hidden="true">bolt</span>
-              <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Create Anything from Anything</h3>
-              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                Turn a prompt, PDF, or research doc into a diagram, timeline, or presentation deck on one canvas.
-              </p>
-            </div>
-            <div class="qf-card-lift p-gutter-lg rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-gutter-sm">
-              <span class="material-symbols-outlined text-[28px] text-light-tertiary" aria-hidden="true">hub</span>
-              <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Native Tool Integrations</h3>
-              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                Pull shared context straight from Jira, Slack, Figma, Notion, GitHub, and Google Drive.
-              </p>
-            </div>
-            <div class="qf-card-lift p-gutter-lg rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-gutter-sm">
-              <span class="material-symbols-outlined text-[28px] text-light-secondary" aria-hidden="true">school</span>
-              <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Ready for Classrooms &amp; Orgs</h3>
-              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                Unlimited boards, starred spaces, and role-based permissions for schools, startups, and enterprises.
-              </p>
-            </div>
-            <div class="qf-card-lift p-gutter-lg rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-gutter-sm">
-              <span class="material-symbols-outlined text-[28px] text-light-primary" aria-hidden="true">dashboard_customize</span>
-              <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">100+ Starter Templates</h3>
-              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                Launch Kanban boards, customer journey maps, wireframes, and mind maps in a single click.
-              </p>
-            </div>
-            <div class="qf-card-lift p-gutter-lg rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-gutter-sm">
-              <span class="material-symbols-outlined text-[28px] text-success" aria-hidden="true">shield_lock</span>
-              <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Enterprise-Grade Security</h3>
-              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                ISO 42001 ready, ISO 27001 certified, SOC 2 compliant, and GDPR compliant out of the box.
-              </p>
-            </div>
-            <div class="qf-card-lift p-gutter-lg rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-gutter-sm">
-              <span class="material-symbols-outlined text-[28px] text-light-tertiary" aria-hidden="true">support_agent</span>
-              <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Responsive Human Support</h3>
-              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                Dedicated onboarding specialists and QuantalFlow Academy guides whenever your team needs help.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Split Collaboration + Video Modal Section -->
-      <section class="py-section-sm lg:py-section bg-light-surface">
-        <div class="max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-center">
-          <div class="lg:col-span-5 flex flex-col gap-gutter-md">
-            <h2 class="font-headline text-headline-lg-mobile lg:text-headline-lg text-light-on-surface text-balance" data-design-text-token="headline-lg">
-              Our platform keeps every team and classroom aligned
-            </h2>
-            <p class="font-body text-body-md text-light-on-surface-variant text-pretty" data-design-text-token="body-md">
-              Move beyond isolated AI chat windows. Give your entire group one visual space where research, decisions, and next steps stay connected.
-            </p>
-            <div class="pt-gutter-sm">
-              <button type="button" onclick="document.getElementById('video-modal').classList.remove('hidden')" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-lg transition-colors duration-state-change hover:bg-light-surface-container-low">
-                <span class="material-symbols-outlined text-[20px] text-light-primary" aria-hidden="true">play_circle</span>
-                <span data-design-text-token="label-lg">Watch 60s Overview</span>
-              </button>
-            </div>
-          </div>
-          <div class="lg:col-span-7">
-            <div class="rounded-xl overflow-hidden border border-light-outline-variant shadow-[0_20px_48px_-12px_rgba(26,28,28,0.12)] bg-light-surface-container-lowest p-gutter-sm">
-              <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFO_ME-GtImlSkQEDjvy7oZ9VRxltYb9Q8WueqcTeO3D2BdlBW-ghR47Zrb1pymy8uv20PUmIZJPtGL388-JqbbXJ5QCVkxb-i1nGWckQs3y1C9-VusZ7qRPILMD9uTvg2fDOLh5rG3I-frFUO2IY6YbtTOfq0OgogAO5Z3pC_bjhoUA8dS0QuG7Tq7D4YVjo9rYZcHIgE8-X1Nl0lTZGOe9y4weihlfX7dztFK78UygR4b6_gsHnHiNch1ywS6Q" alt="Team and students collaborating around a table with laptops" onerror="this.style.display='none'" class="w-full aspect-[4/3] object-cover rounded-lg">
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Staggered 2x2 Audience & Solutions Grid -->
-      <section id="audiences" class="py-section-sm lg:py-section bg-light-surface">
-        <div class="max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
-          <div class="lg:col-span-4 flex flex-col gap-gutter-md lg:pt-gutter-xl">
-            <h2 class="font-headline text-headline-lg-mobile lg:text-headline-lg text-light-on-surface text-balance" data-design-text-token="headline-lg">
-              Built for <span class="text-light-primary">every team</span>, classroom, and creator
-            </h2>
-            <p class="font-body text-body-md text-light-on-surface-variant text-pretty" data-design-text-token="body-md">
-              Whether you are running a university seminar, scaling an enterprise org, or organizing solo research, QuantalFlow adapts to your workflow.
-            </p>
-            <div class="pt-gutter-sm">
-              <a href="/solutions/" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change hover:bg-light-primary-container">
-                <span data-design-text-token="label-lg">Explore Solutions</span>
-              </a>
-            </div>
-          </div>
-
-          <div class="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-gutter-lg items-start">
-            <!-- Column 1 -->
-            <div class="flex flex-col gap-gutter-lg">
-              <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest rounded-lg p-gutter-xl border border-light-outline-variant shadow-[0_20px_48px_-12px_rgba(26,28,28,0.10)] flex flex-col gap-gutter-md">
-                <header class="flex items-center gap-gutter-md">
-                  <div class="w-12 h-12 rounded-md bg-light-surface-variant text-light-primary flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[24px]" aria-hidden="true">corporate_fare</span>
-                  </div>
-                  <div>
-                    <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Enterprise Teams</h3>
-                  </div>
-                </header>
-                <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                  Align cross-functional departments with shared roadmaps, executive dashboards, and SOC 2 compliant AI workflows.
-                </p>
-              </article>
-
-              <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest rounded-lg p-gutter-xl border border-light-outline-variant shadow-[0_20px_48px_-12px_rgba(26,28,28,0.10)] flex flex-col gap-gutter-md">
-                <header class="flex items-center gap-gutter-md">
-                  <div class="w-12 h-12 rounded-md bg-light-secondary-container text-light-secondary flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[24px]" aria-hidden="true">groups</span>
-                  </div>
-                  <div>
-                    <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Builders &amp; Designers</h3>
-                  </div>
-                </header>
-                <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                  Generate architecture diagrams, wireframes, and sprint plans straight from GitHub repos and Cursor via MCP.
-                </p>
-              </article>
-            </div>
-
-            <!-- Column 2 (Staggered downward on sm+) -->
-            <div class="flex flex-col gap-gutter-lg sm:translate-y-8">
-              <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest rounded-lg p-gutter-xl border border-light-outline-variant shadow-[0_20px_48px_-12px_rgba(26,28,28,0.10)] flex flex-col gap-gutter-md">
-                <header class="flex items-center gap-gutter-md">
-                  <div class="w-12 h-12 rounded-md bg-light-surface-container-low text-light-tertiary flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[24px]" aria-hidden="true">school</span>
-                  </div>
-                  <div>
-                    <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Campus &amp; Research</h3>
-                  </div>
-                </header>
-                <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                  Run interactive studio critiques, lab group projects, and visual syllabi with free educator and student workspaces.
-                </p>
-              </article>
-
-              <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-light-surface-container-lowest rounded-lg p-gutter-xl border border-light-outline-variant shadow-[0_20px_48px_-12px_rgba(26,28,28,0.10)] flex flex-col justify-between gap-gutter-md">
-                <header class="flex items-center gap-gutter-md">
-                  <div class="w-12 h-12 rounded-md bg-light-surface-variant text-light-primary flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[24px]" aria-hidden="true">person</span>
-                  </div>
-                  <div>
-                    <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Solo Creators</h3>
-                  </div>
-                </header>
-                <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">
-                  Organize your Knowledge Hub, draft client quotations, and turn rough notes into polished decks in minutes.
-                </p>
-                <footer class="pt-gutter-sm border-t border-light-outline-variant">
-                  <a href="/app/" class="font-label text-label-lg text-light-primary hover:underline" data-design-text-token="label-lg">Start free personal board →</a>
-                </footer>
-              </article>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Dark Full-Width CTA Banner -->
-      <section id="cta" class="relative overflow-hidden bg-brand-navy py-section lg:py-24 mt-gutter-lg">
-        <img src="https://lh3.googleusercontent.com/aida/ALJJyrCXaIn2-QbFzwI-qt7WqsuAacPtWYg-yELsGpOu80Er3k1OQtFkwgYq-KBym-iazqTr8hTMZOFZq39wW4S9gA4tu2p67NbcX1REf_qeO7YijJqo6WnmlNvUGb5xa1gzUT3qOIaVQyZ1N4eyVHLqiYyMgS28_B1-3kitj3Q69t9WtUG9R92lTnPt6h8vXHGYSMJABIZGFIKNvJ-qnCSlzSmnXnhkfqj_0cK0Ew4eTRwdE43ouPX5WVtAbg" alt="Dark studio desk background" onerror="this.style.display='none'" class="absolute inset-0 w-full h-full object-cover opacity-55">
-        <div class="absolute inset-0 bg-brand-navy/65"></div>
-        <div class="relative z-10 max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl text-center flex flex-col items-center gap-gutter-lg">
-          <h2 class="font-headline text-display-md-mobile lg:text-display-md text-light-on-primary text-balance max-w-2xl" data-design-text-token="display-md">
-            Create your first Intelligent Canvas with QuantalFlow today
-          </h2>
-          <div class="flex flex-wrap items-center justify-center gap-gutter-md">
-            <a href="/get-started/" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change hover:bg-light-primary-container">
-              <span data-design-text-token="label-lg">Get Started Free</span>
-            </a>
-            <a href="/enterprise/contact/" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-surface-container-lowest text-light-on-surface font-label text-label-lg transition-colors duration-state-change hover:bg-light-surface-container-low">
-              <span data-design-text-token="label-lg">Contact Sales</span>
-            </a>
-          </div>
-        </div>
-      </section>
-
-      <!-- Animated Templates & Supported Formats -->
-      <section id="resources" class="py-section-sm lg:py-section bg-light-surface">
-        <div class="max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl flex flex-col gap-gutter-xl">
-          <div class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
-            <div class="flex flex-col gap-gutter-xs">
-              <h2 class="font-headline text-headline-lg-mobile lg:text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">
-                Every visual format, <span class="text-light-primary">live on one canvas</span>
-              </h2>
-              <p class="font-body text-body-md text-light-on-surface-variant max-w-xl" data-design-text-token="body-md">
-                Launch whiteboards, diagrams, flowcharts, Mermaid specs, Kanban boards, timelines, mind maps, docs, and slides in a single workspace.
-              </p>
-            </div>
-            <a href="/resources/templates/" class="font-label text-label-lg text-light-on-surface hover:text-light-primary transition-colors shrink-0" data-design-text-token="label-lg">
-              Browse All Templates →
-            </a>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
-            <!-- 1. Whiteboards -->
-            <a href="/app/?module=whiteboard" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex items-center justify-center border-b border-light-outline-variant">
-                <div class="grid grid-cols-2 gap-2 w-full max-w-[240px]">
-                  <div class="qf-float-slow p-2.5 rounded bg-light-surface-variant border border-light-outline-variant shadow-sm">
-                    <p class="font-label text-label-sm text-light-primary" data-design-text-token="label-sm">User Pain</p>
-                    <p class="font-body text-body-sm text-light-on-surface" data-design-text-token="body-sm">Slow handoffs</p>
-                  </div>
-                  <div class="qf-float-alt p-2.5 rounded bg-light-secondary-container border border-light-outline-variant shadow-sm">
-                    <p class="font-label text-label-sm text-light-on-secondary-container" data-design-text-token="label-sm">Idea</p>
-                    <p class="font-body text-body-sm text-light-on-surface" data-design-text-token="body-sm">Auto-cluster</p>
-                  </div>
-                </div>
-                <span class="qf-float-alt absolute bottom-3 right-4 px-2 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm" data-design-text-token="label-sm">Andrey</span>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Online Whiteboards</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Infinite sticky-note clustering, freehand sketching, and multiplayer cursors.</p>
-              </div>
-            </a>
-
-            <!-- 2. Diagrams -->
-            <a href="/product/diagrams/" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex items-center justify-center border-b border-light-outline-variant">
-                <svg class="w-full h-full max-w-[260px]" viewBox="0 0 260 120" fill="none" aria-hidden="true">
-                  <path d="M58 60 H108" stroke="currentColor" stroke-width="2" class="text-light-primary qf-dash-flow"></path>
-                  <path d="M152 60 H202" stroke="currentColor" stroke-width="2" class="text-light-tertiary qf-dash-flow"></path>
-                  <rect x="8" y="38" width="50" height="44" rx="8" fill="currentColor" class="text-light-surface-container-lowest stroke-light-outline-variant" stroke-width="1.5"></rect>
-                  <rect x="108" y="38" width="44" height="44" rx="8" fill="currentColor" class="text-light-surface-variant stroke-light-primary" stroke-width="1.5"></rect>
-                  <rect x="202" y="38" width="50" height="44" rx="8" fill="currentColor" class="text-light-surface-container-lowest stroke-light-tertiary" stroke-width="1.5"></rect>
-                </svg>
-                <div class="absolute inset-0 flex items-center justify-between px-6 pointer-events-none max-w-[260px] mx-auto">
-                  <span class="font-label text-label-sm text-light-on-surface" data-design-text-token="label-sm">API</span>
-                  <span class="font-label text-label-sm text-light-primary" data-design-text-token="label-sm">MCP</span>
-                  <span class="font-label text-label-sm text-light-tertiary" data-design-text-token="label-sm">DB</span>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">System Diagrams</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Live architecture, cloud topology, and entity-relationship schematics.</p>
-              </div>
-            </a>
-
-            <!-- 3. Flowcharts -->
-            <a href="/solutions/flowcharts/" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex flex-col items-center justify-center gap-2 border-b border-light-outline-variant">
-                <div class="qf-float-slow px-3 py-1.5 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface" data-design-text-token="label-sm">Trigger Event</div>
-                <svg class="w-24 h-5" viewBox="0 0 96 20" fill="none" aria-hidden="true">
-                  <path d="M48 0 V10 H16 V20 M48 10 H80 V20" stroke="currentColor" stroke-width="2" class="text-light-primary qf-dash-flow"></path>
-                </svg>
-                <div class="flex items-center gap-3">
-                  <span class="px-2.5 py-1 rounded bg-light-surface-variant text-light-primary font-label text-label-sm" data-design-text-token="label-sm">Approve</span>
-                  <span class="px-2.5 py-1 rounded bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm" data-design-text-token="label-sm">Iterate</span>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Flowcharts</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Decision trees, user journeys, and automated process mapping.</p>
-              </div>
-            </a>
-
-            <!-- 4. Mermaid Diagrams -->
-            <a href="/product/diagrams/" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-brand-navy p-gutter-md relative overflow-hidden flex flex-col justify-center gap-2 border-b border-light-outline-variant">
-                <div class="flex items-center justify-between">
-                  <span class="font-label text-label-sm text-dark-primary" data-design-text-token="label-sm">MERMAID.JS</span>
-                  <span class="px-2 py-0.5 rounded bg-light-surface-container-lowest/15 text-light-on-primary font-label text-label-sm" data-design-text-token="label-sm">LIVE SYNC</span>
-                </div>
-                <p class="font-label text-label-sm text-on-plum-footer" data-design-text-token="label-sm">graph LR; Prompt--&gt;AI--&gt;Canvas</p>
-                <div class="qf-float-slow flex items-center gap-2 pt-1">
-                  <span class="px-2 py-1 rounded bg-light-primary text-light-on-primary font-label text-label-sm" data-design-text-token="label-sm">Prompt</span>
-                  <span class="text-dark-primary font-label text-label-sm" data-design-text-token="label-sm">→</span>
-                  <span class="px-2 py-1 rounded bg-light-tertiary text-light-on-tertiary font-label text-label-sm" data-design-text-token="label-sm">Canvas</span>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Mermaid Diagrams</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Paste or generate Mermaid syntax from AI agents and edit visually.</p>
-              </div>
-            </a>
-
-            <!-- 5. Kanban Boards -->
-            <a href="/app/?module=kanban" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden grid grid-cols-3 gap-2 items-start border-b border-light-outline-variant">
-                <div class="p-2 rounded bg-light-surface-container-lowest border border-light-outline-variant flex flex-col gap-1.5">
-                  <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">TODO</span>
-                  <div class="h-5 rounded bg-light-surface-container"></div>
-                </div>
-                <div class="p-2 rounded bg-light-surface-container-lowest border border-light-primary/40 flex flex-col gap-1.5 qf-float-slow">
-                  <span class="font-label text-label-sm text-light-primary" data-design-text-token="label-sm">DOING</span>
-                  <div class="h-5 rounded bg-light-surface-variant"></div>
-                </div>
-                <div class="p-2 rounded bg-light-surface-container-lowest border border-light-outline-variant flex flex-col gap-1.5">
-                  <span class="font-label text-label-sm text-success" data-design-text-token="label-sm">DONE</span>
-                  <div class="h-5 rounded bg-light-surface-container"></div>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Kanban Boards</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Track sprint tasks, owners, and status columns right beside your specs.</p>
-              </div>
-            </a>
-
-            <!-- 6. Timelines -->
-            <a href="/app/?template=project-planning" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex flex-col justify-center gap-2.5 border-b border-light-outline-variant">
-                <div class="flex items-center gap-2">
-                  <span class="font-label text-label-sm text-light-on-surface-variant w-10" data-design-text-token="label-sm">W1</span>
-                  <div class="qf-float-slow h-5 w-28 rounded-full bg-light-primary text-light-on-primary px-2.5 flex items-center font-label text-label-sm" data-design-text-token="label-sm">Discovery</div>
-                </div>
-                <div class="flex items-center gap-2 pl-8">
-                  <span class="font-label text-label-sm text-light-on-surface-variant w-10" data-design-text-token="label-sm">W2</span>
-                  <div class="qf-float-alt h-5 w-32 rounded-full bg-light-tertiary text-light-on-tertiary px-2.5 flex items-center font-label text-label-sm" data-design-text-token="label-sm">Build &amp; QA</div>
-                </div>
-                <div class="flex items-center gap-2 pl-16">
-                  <span class="font-label text-label-sm text-light-on-surface-variant w-10" data-design-text-token="label-sm">W3</span>
-                  <div class="h-5 w-24 rounded-full bg-light-secondary text-light-on-secondary px-2.5 flex items-center font-label text-label-sm" data-design-text-token="label-sm">Launch</div>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Timelines &amp; Roadmaps</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Schedule quarters, dependencies, and milestones in clean visual tracks.</p>
-              </div>
-            </a>
-
-            <!-- 7. Mind Maps -->
-            <a href="/app/?module=mindmap" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex items-center justify-center border-b border-light-outline-variant">
-                <svg class="absolute inset-0 w-full h-full" viewBox="0 0 280 160" fill="none" aria-hidden="true">
-                  <path d="M140 80 C 100 80, 90 42, 60 42 M140 80 C 100 80, 90 118, 60 118 M140 80 C 180 80, 190 42, 220 42 M140 80 C 180 80, 190 118, 220 118" stroke="currentColor" stroke-width="2" class="text-light-secondary qf-dash-flow"></path>
-                </svg>
-                <span class="relative z-10 px-3 py-1.5 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm shadow-sm" data-design-text-token="label-sm">Core Topic</span>
-                <span class="qf-float-slow absolute top-7 left-5 px-2.5 py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface" data-design-text-token="label-sm">Goals</span>
-                <span class="qf-float-alt absolute bottom-7 right-5 px-2.5 py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface" data-design-text-token="label-sm">Actions</span>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Mind Maps</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Branch out ideas from a central prompt with AI-assisted expansion.</p>
-              </div>
-            </a>
-
-            <!-- 8. Docs -->
-            <a href="/product/docs/" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex items-center justify-center border-b border-light-outline-variant">
-                <div class="qf-float-slow w-full max-w-[220px] bg-light-surface-container-lowest rounded-md border border-light-outline-variant p-3 shadow-sm flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-label text-label-sm text-light-primary" data-design-text-token="label-sm">PRD · v2.4</span>
-                    <span class="font-label text-label-sm text-light-tertiary" data-design-text-token="label-sm">AI Draft</span>
-                  </div>
-                  <div class="h-2.5 w-4/5 rounded bg-light-surface-container-high"></div>
-                  <div class="h-2.5 w-full rounded bg-light-surface-container"></div>
-                  <div class="h-2.5 w-2/3 rounded bg-light-surface-variant"></div>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Collaborative Docs</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Rich specs, meeting notes, and Knowledge Hub pages embedded on board.</p>
-              </div>
-            </a>
-
-            <!-- 9. Slides -->
-            <a href="/product/slides/" class="qf-card-lift bg-light-surface-container-lowest rounded-lg overflow-hidden border border-light-outline-variant flex flex-col h-full">
-              <div class="h-44 bg-light-surface-container-low p-gutter-md relative overflow-hidden flex items-center justify-center border-b border-light-outline-variant">
-                <div class="relative w-full max-w-[220px] h-28">
-                  <div class="absolute inset-0 translate-x-2 translate-y-2 rounded-md bg-light-secondary-container border border-light-outline-variant"></div>
-                  <div class="qf-float-alt relative w-full h-full rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-3 shadow-sm flex flex-col justify-between">
-                    <span class="font-label text-label-sm text-light-primary" data-design-text-token="label-sm">SLIDE 01 · DECK</span>
-                    <p class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Q4 Review</p>
-                    <div class="h-1.5 w-16 rounded-full bg-light-primary"></div>
-                  </div>
-                </div>
-              </div>
-              <div class="p-gutter-lg flex flex-col gap-gutter-xs flex-1">
-                <h3 class="font-title text-title-lg text-light-on-surface" data-design-text-token="title-lg">Instant Slides</h3>
-                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Turn any canvas section into a presentation deck with one click.</p>
-              </div>
-            </a>
-          </div>
-        </div>
-      </section>
-
-    </main>
-
-    <!-- Deep Plum Editorial Footer -->
-    <footer class="footer bg-plum-footer text-on-plum-footer pt-section-sm pb-gutter-xl">
-      <div class="max-w-[1200px] mx-auto px-gutter-lg lg:px-gutter-xl flex flex-col gap-gutter-xl">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-gutter-xl pb-gutter-xl border-b border-on-plum-footer/15">
-          <div class="lg:col-span-4 flex flex-col gap-gutter-md">
-            <div class="flex items-center gap-gutter-sm">
-              <img src="/assets/img/logo.png" alt="QuantalFlow logo" class="w-7 h-7 rounded object-contain bg-light-surface-container-lowest p-0.5">
-              <span class="font-headline text-headline-sm text-on-plum-footer" data-design-text-token="headline-sm">QuantalFlow</span>
-            </div>
-            <p class="font-body text-body-sm text-plum-footer-muted max-w-xs" data-design-text-token="body-sm">
-              The Intelligent Canvas where businesses, schools, universities, and teams think, plan, and build at the speed of AI.
-            </p>
-            <div class="flex flex-wrap gap-gutter-xs pt-gutter-xs">
-              <span class="px-2 py-1 rounded bg-on-plum-footer/10 font-label text-label-sm text-plum-footer-muted" data-design-text-token="label-sm">ISO 42001</span>
-              <span class="px-2 py-1 rounded bg-on-plum-footer/10 font-label text-label-sm text-plum-footer-muted" data-design-text-token="label-sm">ISO 27001</span>
-              <span class="px-2 py-1 rounded bg-on-plum-footer/10 font-label text-label-sm text-plum-footer-muted" data-design-text-token="label-sm">SOC 2</span>
-              <span class="px-2 py-1 rounded bg-on-plum-footer/10 font-label text-label-sm text-plum-footer-muted" data-design-text-token="label-sm">GDPR</span>
-            </div>
-          </div>
-
-          <div class="lg:col-span-2 flex flex-col gap-gutter-sm">
-            <h3 class="font-title text-title-md text-on-plum-footer" data-design-text-token="title-md">Product</h3>
-            <ul class="flex flex-col gap-gutter-xs font-body text-body-sm text-plum-footer-muted">
-              <li><a href="/product/intelligent-canvas/" class="hover:text-on-plum-footer transition-colors">Intelligent Canvas</a></li>
-              <li><a href="/product/mcp/" class="hover:text-on-plum-footer transition-colors">MCP Agent Server</a></li>
-              <li><a href="/resources/templates/" class="hover:text-on-plum-footer transition-colors">Templates</a></li>
-              <li><a href="/product/integrations/" class="hover:text-on-plum-footer transition-colors">Integrations</a></li>
-            </ul>
-          </div>
-
-          <div class="lg:col-span-2 flex flex-col gap-gutter-sm">
-            <h3 class="font-title text-title-md text-on-plum-footer" data-design-text-token="title-md">Solutions</h3>
-            <ul class="flex flex-col gap-gutter-xs font-body text-body-sm text-plum-footer-muted">
-              <li><a href="/solutions/business-operations/" class="hover:text-on-plum-footer transition-colors">Businesses &amp; Teams</a></li>
-              <li><a href="/solutions/education/" class="hover:text-on-plum-footer transition-colors">Schools &amp; Universities</a></li>
-              <li><a href="/solutions/engineering/" class="hover:text-on-plum-footer transition-colors">Engineering &amp; UX</a></li>
-              <li><a href="/solutions/startups/" class="hover:text-on-plum-footer transition-colors">Individuals</a></li>
-            </ul>
-          </div>
-
-          <div class="lg:col-span-2 flex flex-col gap-gutter-sm">
-            <h3 class="font-title text-title-md text-on-plum-footer" data-design-text-token="title-md">Resources</h3>
-            <ul class="flex flex-col gap-gutter-xs font-body text-body-sm text-plum-footer-muted">
-              <li><a href="/resources/academy/" class="hover:text-on-plum-footer transition-colors">QuantalFlow Academy</a></li>
-              <li><a href="/resources/customers/" class="hover:text-on-plum-footer transition-colors">Customer Stories</a></li>
-              <li><a href="/resources/help/" class="hover:text-on-plum-footer transition-colors">Help Center</a></li>
-              <li><a href="/enterprise/security/" class="hover:text-on-plum-footer transition-colors">Security</a></li>
-            </ul>
-          </div>
-
-          <div class="lg:col-span-2 flex flex-col gap-gutter-sm">
-            <h3 class="font-title text-title-md text-on-plum-footer" data-design-text-token="title-md">Plans</h3>
-            <ul class="flex flex-col gap-gutter-xs font-body text-body-sm text-plum-footer-muted">
-              <li><a href="/pricing/" class="hover:text-on-plum-footer transition-colors">Pricing</a></li>
-              <li><a href="/enterprise/" class="hover:text-on-plum-footer transition-colors">Enterprise</a></li>
-              <li><a href="/solutions/education/" class="hover:text-on-plum-footer transition-colors">Education</a></li>
-              <li><a href="/enterprise/contact/" class="hover:text-on-plum-footer transition-colors">Contact Sales</a></li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="flex flex-col sm:flex-row items-center justify-between gap-gutter-md font-body text-body-sm text-plum-footer-muted">
-          <p data-design-text-token="body-sm">QuantalFlow © 2026</p>
-          <p data-design-text-token="body-sm">English (US)</p>
-        </div>
-      </div>
-    </footer>
-
-  </div>
-
-  <!-- 60s Overview Modal -->
-  <div id="video-modal" class="hidden fixed inset-0 z-50 bg-brand-navy/80 flex items-center justify-center p-gutter-lg" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">
-    <div class="bg-light-surface-container-lowest rounded-xl max-w-xl w-full p-gutter-xl border border-light-outline-variant shadow-2xl flex flex-col gap-gutter-md">
-      <div class="flex items-center justify-between gap-gutter-md">
-        <h3 id="video-modal-title" class="font-headline text-headline-sm text-light-on-surface" data-design-text-token="headline-sm">QuantalFlow 60-Second Walkthrough</h3>
-        <button type="button" onclick="document.getElementById('video-modal').classList.add('hidden')" aria-label="Close modal" class="w-9 h-9 rounded-full border border-light-outline-variant flex items-center justify-center text-light-on-surface hover:bg-light-surface-container-low">
-          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
-        </button>
-      </div>
-      <div class="aspect-video rounded-lg bg-brand-navy text-light-on-primary flex flex-col items-center justify-center gap-gutter-sm p-gutter-lg text-center">
-        <span class="material-symbols-outlined text-[48px] text-brand-coral" aria-hidden="true">play_circle</span>
-        <p class="font-title text-title-md" data-design-text-token="title-md">Interactive Canvas + MCP Agents Demo</p>
-        <p class="font-body text-body-sm text-plum-footer-muted max-w-sm" data-design-text-token="body-sm">See how teams and universities turn research notes into live workflows in under a minute.</p>
       </div>
     </div>
-  </div>
+  </header>
 
+  <main id="main">
+
+    <!-- 1. Hero: Full-Bleed Looping Background Video with Centered Text & Form -->
+    <section id="get-started" class="hero hero--banner">
+      <span id="signup" class="sr-only" aria-hidden="true"></span>
+      <video
+        id="hero-bg-video"
+        class="hero__bg"
+        autoplay
+        muted
+        loop
+        playsinline
+        preload="auto"
+        poster="/assets/img/hero-header.jpg"
+        aria-hidden="true"
+      >
+        <source src="/assets/video/hero-bg.mp4" type="video/mp4" />
+      </video>
+      <div class="hero__scrim" aria-hidden="true"></div>
+      <div class="qf-wrap hero__center">
+        <div class="hero__copy hero__copy--centered">
+          <h1 class="hero__title">Human collaboration at the speed of AI</h1>
+          <p class="hero__sub">
+            The online visual canvas designed for teams and AI agents to think, plan, and build together—across whiteboards, diagrams, flowcharts, Mermaid, Kanban boards, timelines, mind maps, docs, and slides.
+          </p>
+
+          <form id="hero-signup-form" class="hero__form">
+            <label class="sr-only" for="hero-email">Enter your work or school email</label>
+            <div class="field-wrap">
+              <svg class="icon field-wrap__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <path d="m22 7-10 6L2 7" />
+              </svg>
+              <input id="hero-email" name="email" type="email" required autocomplete="email" placeholder="Enter your work or school email" class="field-input" />
+            </div>
+            <button type="submit" id="hero-signup-btn" class="btn btn--primary">
+              <span>Get Started Free</span>
+            </button>
+          </form>
+
+          <div id="hero-signup-feedback" class="hero__feedback" role="status" hidden></div>
+
+          <div class="hero__actions">
+            <span class="hero__note">Free forever for individuals &amp; classrooms · No credit card required</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Full-Width Product Section with Two Short Annotations -->
+    <section id="intelligent-canvas" class="board-showcase">
+      <div class="qf-wrap">
+        <div class="board-showcase__header">
+          <h2 class="section-title">One shared board instead of a wall of chat text</h2>
+          <p class="section-lead">
+            When a lecturer at the University of Zambia prepares a nursing or public health seminar in Lusaka, an AI chat stays trapped on one laptop. QuantalFlow turns that output into cards, branches, and tasks the whole room can correct together.
+          </p>
+        </div>
+
+        <!-- MEDIA_SLOT src="/assets/img/hero-board.gif" alt="Animated QuantalFlow board showing Brainstorming sticky notes, Product Launch Workflow flowchart, and Sprint Tasks Kanban board with live collaborator cursors" label="[REPLACE: screenshot of full-width QuantalFlow board showing structured sections and live edits]" ratio="wide" -->
+
+        <div class="annotations">
+          <div class="annotation">
+            <span class="annotation__num">01</span>
+            <h3 class="annotation__title">Editable structure from pasted AI text</h3>
+            <p class="annotation__text">Paste headings, Mermaid blocks, or bulleted outlines from Claude or ChatGPT and rearrange every node on the canvas.</p>
+          </div>
+          <div class="annotation">
+            <span class="annotation__num">02</span>
+            <h3 class="annotation__title">Shared editing in the same browser tab</h3>
+            <p class="annotation__text">Students and clinic coordinators open a link, add case notes, and keep revisions in one place without emailing file copies.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Three Core Capabilities (Screenshot + Concrete Sentence, Zero Icons) -->
+    <section id="capabilities" class="capabilities">
+      <div class="qf-wrap">
+        <h2 class="section-title">Three things QuantalFlow is built to do well</h2>
+
+        <div class="capabilities__list">
+          <article class="cap-row">
+            <div class="cap-row__copy">
+              <h3 class="cap-row__title">Turn Claude or ChatGPT output into an editable board</h3>
+              <p class="cap-row__text">
+                Paste a lecture outline from Claude or ChatGPT into QuantalFlow to create movable cards and connected steps instead of static paragraphs.
+              </p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-2.gif" alt="Animated QuantalFlow canvas showing pasted Claude text organized into editable board nodes" label="[REPLACE: screenshot of generated QuantalFlow board created from pasted Claude output]" -->
+          </article>
+
+          <article class="cap-row">
+            <div class="cap-row__copy">
+              <h3 class="cap-row__title">Edit the board together as a class or team</h3>
+              <p class="cap-row__text">
+                Share one board URL with a nursing or public health class so students can update diagrams, flag clinical questions, and group findings in real time.
+              </p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-4.gif" alt="Animated view of collaborators editing a QuantalFlow board together during a workshop session" label="[REPLACE: screenshot of a class or team editing the same QuantalFlow board together]" -->
+          </article>
+
+          <article class="cap-row">
+            <div class="cap-row__copy">
+              <h3 class="cap-row__title">Connect Claude, ChatGPT, or Cursor through MCP</h3>
+              <p class="cap-row__text">
+                Use the QuantalFlow MCP server so Claude, ChatGPT, and Cursor can read an existing board and push structured updates straight back to the canvas.
+              </p>
+              <div class="mcp-partners" aria-label="Supported MCP clients">
+                <span class="mcp-partner">Claude</span>
+                <span class="mcp-partner">ChatGPT</span>
+                <span class="mcp-partner">Cursor</span>
+              </div>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/mcp-demo.gif" alt="Animated view of Claude or Cursor connected to QuantalFlow over MCP updating a board directly" label="[REPLACE: screenshot of MCP connection between Claude, ChatGPT, or Cursor and a QuantalFlow board]" -->
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Plain Comparison Table -->
+    <section id="comparison" class="comparison">
+      <div class="qf-wrap">
+        <div class="comparison__intro">
+          <h2 class="section-title">How QuantalFlow compares to what you already use</h2>
+          <p class="section-lead">
+            A direct look at how QuantalFlow differs from a generic whiteboard tool and from pasting AI chat text into a document.
+          </p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="comp-table">
+            <thead>
+              <tr>
+                <th scope="col">Task</th>
+                <th scope="col">QuantalFlow</th>
+                <th scope="col">Generic whiteboard tool</th>
+                <th scope="col">Pasting AI output into a document</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Turning Claude or ChatGPT text into a diagram</th>
+                <td class="is-qf">[REPLACE: verify exact steps and supported input formats]</td>
+                <td>Manual copy and paste onto individual sticky notes</td>
+                <td>Remains plain linear text with no spatial layout</td>
+              </tr>
+              <tr>
+                <th scope="row">Direct MCP connection from Claude, ChatGPT, or Cursor</th>
+                <td class="is-qf">[REPLACE: verify live MCP read/write support]</td>
+                <td>[REPLACE: verify]</td>
+                <td>Requires copying new drafts back into the file by hand</td>
+              </tr>
+              <tr>
+                <th scope="row">Whole class editing one shared map</th>
+                <td class="is-qf">Shared browser board with live edits</td>
+                <td>Supported on paid team plans [REPLACE: verify]</td>
+                <td>Comment threads only; hard to map branches or pathways</td>
+              </tr>
+              <tr>
+                <th scope="row">Exporting after a seminar or hospital planning meeting</th>
+                <td class="is-qf">[REPLACE: verify export formats such as PDF, PNG, or Markdown]</td>
+                <td>Image or PDF export [REPLACE: verify]</td>
+                <td>DOCX or PDF text export</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Walkthrough of One Real Workflow (5 Numbered Steps) -->
+    <section id="walkthrough" class="walkthrough">
+      <div class="qf-wrap">
+        <div class="walkthrough__intro">
+          <h2 class="section-title">One class session, from AI draft to exported board</h2>
+          <p class="section-lead">
+            Here is how a lecturer or coordinator in Lusaka runs a public health case review from start to finish.
+          </p>
+        </div>
+
+        <ol class="steps-list">
+          <li class="step-item">
+            <div class="step-item__meta">
+              <span class="step-item__num">STEP 01</span>
+              <h3 class="step-item__title">Paste Claude output</h3>
+              <p class="step-item__text">Start with a case outline, clinical triage checklist, or curriculum breakdown drafted in Claude or ChatGPT and paste it into QuantalFlow.</p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-1.gif" alt="Step 1 animation: pasting structured text from Claude into QuantalFlow and clicking Generate Board" label="[REPLACE: screenshot of pasting Claude output into QuantalFlow]" -->
+          </li>
+
+          <li class="step-item">
+            <div class="step-item__meta">
+              <span class="step-item__num">STEP 02</span>
+              <h3 class="step-item__title">Generate the board</h3>
+              <p class="step-item__text">QuantalFlow lays out the sections, decision points, and follow-up items on the canvas so you can inspect and correct the structure before class.</p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-2.gif" alt="Step 2 animation: QuantalFlow generating an editable three-column board layout" label="[REPLACE: screenshot of generated board layout in QuantalFlow]" -->
+          </li>
+
+          <li class="step-item">
+            <div class="step-item__meta">
+              <span class="step-item__num">STEP 03</span>
+              <h3 class="step-item__title">Invite your class</h3>
+              <p class="step-item__text">Send the board link to students in a University of Zambia nursing or public health tutorial, or to NGO field staff joining from another district.</p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-3.gif" alt="Step 3 animation: copying the board share link to invite a class or team" label="[REPLACE: screenshot of board sharing and class invite dialog]" -->
+          </li>
+
+          <li class="step-item">
+            <div class="step-item__meta">
+              <span class="step-item__num">STEP 04</span>
+              <h3 class="step-item__title">Edit together</h3>
+              <p class="step-item__text">Groups add local clinic examples, move cards across stages, and refine the pathway while everyone watches the same board update.</p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-4.gif" alt="Step 4 animation: students and lecturer editing nodes together on the shared QuantalFlow board" label="[REPLACE: screenshot of live group editing on the QuantalFlow board]" -->
+          </li>
+
+          <li class="step-item">
+            <div class="step-item__meta">
+              <span class="step-item__num">STEP 05</span>
+              <h3 class="step-item__title">Export the final record</h3>
+              <p class="step-item__text">Save the finished board for revision notes, department handover, or hospital programme reporting. [REPLACE: verify exact export options]</p>
+            </div>
+            <!-- MEDIA_SLOT src="/assets/img/workflow-step-5.gif" alt="Step 5 animation: selecting an export format and downloading the completed QuantalFlow board" label="[REPLACE: screenshot of exporting the completed board from QuantalFlow]" -->
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 6. Two Audiences: Primary and Secondary -->
+    <section id="audiences" class="audiences">
+      <div class="qf-wrap">
+        <h2 class="section-title">Who uses QuantalFlow</h2>
+        <div class="audiences__grid">
+          <article class="audience-block">
+            <span class="audience-block__tag">Primary audience</span>
+            <h3 class="audience-block__title">University classes and Zambian schools</h3>
+            <p class="audience-block__text">
+              Built for lecturers and students, including University of Zambia nursing and public health classes in Lusaka, who want to turn AI study drafts into shared diagrams and seminar boards.
+            </p>
+          </article>
+
+          <article class="audience-block">
+            <span class="audience-block__tag">Secondary audience</span>
+            <h3 class="audience-block__title">NGOs and hospital teams</h3>
+            <p class="audience-block__text">
+              Used by programme coordinators, NGOs, and hospital teams mapping patient referral pathways, outreach schedules, and training workshops without losing edits across email attachments.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Proof Block (No Invented Quotes or Counts) -->
+    <section id="proof" class="proof" aria-label="Proof">
+      <div class="qf-wrap">
+        <div class="proof__box">
+          <p class="proof__placeholder">[REPLACE: real quote, pilot institution, or user count]</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Final Call to Action -->
+    <section id="cta" class="cta-final">
+      <div class="qf-wrap cta-final__inner">
+        <h2 class="cta-final__title">Open a board and test it with your next Claude or ChatGPT draft.</h2>
+        <div class="cta-final__actions">
+          <a href="/get-started/" class="btn btn--primary">Get Started Free</a>
+          <a href="/enterprise/contact/" class="btn btn--secondary">Contact sales</a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <div class="qf-wrap">
+      <div class="footer__grid">
+        <div class="footer__brand-col">
+          <a href="/" class="brand">
+            <img src="/assets/img/logo.png" alt="QuantalFlow" class="brand__logo" width="28" height="28" />
+            <span>QuantalFlow</span>
+          </a>
+          <p class="footer__tagline">
+            QuantalFlow turns Claude and ChatGPT drafts into shared visual boards for university classes, Zambian schools, NGOs, and hospital teams.
+          </p>
+        </div>
+
+        <div class="footer__cols">
+          <div>
+            <h3 class="footer__heading">Product</h3>
+            <ul class="footer__list">
+              <li><a href="/product/intelligent-canvas/">Intelligent Canvas</a></li>
+              <li><a href="/product/mcp/">MCP Server</a></li>
+              <li><a href="/resources/templates/">Templates</a></li>
+              <li><a href="/product/integrations/">Integrations</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 class="footer__heading">Solutions</h3>
+            <ul class="footer__list">
+              <li><a href="/solutions/education/">Schools and Universities</a></li>
+              <li><a href="/solutions/business-operations/">Operations Teams</a></li>
+              <li><a href="/solutions/engineering/">Engineering</a></li>
+              <li><a href="/solutions/startups/">Small Teams</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 class="footer__heading">Resources</h3>
+            <ul class="footer__list">
+              <li><a href="/resources/academy/">Academy</a></li>
+              <li><a href="/resources/help/">Help Center</a></li>
+              <li><a href="/resources/developers/">Developers</a></li>
+              <li><a href="/app/">Open App</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 class="footer__heading">Plans</h3>
+            <ul class="footer__list">
+              <li><a href="/pricing/">Pricing</a></li>
+              <li><a href="/enterprise/">Enterprise</a></li>
+              <li><a href="/enterprise/contact/">Contact sales</a></li>
+              <li><a href="/login/">Login</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer__bottom">
+        <p>QuantalFlow © 2026</p>
+        <p>Lusaka, Zambia</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/assets/js/optimistic-ui.js"></script>
   <script>
-    function switchCanvasTab(targetId) {
-      var tabs = document.querySelectorAll('.canvas-tab');
-      var panels = document.querySelectorAll('.canvas-panel');
-      tabs.forEach(function (tab) {
-        var isTarget = tab.id === 'tab-' + targetId;
-        tab.setAttribute('aria-selected', isTarget ? 'true' : 'false');
-        tab.setAttribute('tabindex', isTarget ? '0' : '-1');
-        if (isTarget) {
-          tab.classList.add('bg-light-surface-container-lowest', 'text-light-primary', 'shadow-sm');
-          tab.classList.remove('text-light-on-surface-variant');
-        } else {
-          tab.classList.remove('bg-light-surface-container-lowest', 'text-light-primary', 'shadow-sm');
-          tab.classList.add('text-light-on-surface-variant');
-        }
-      });
-      panels.forEach(function (panel) {
-        if (panel.id === 'panel-' + targetId) {
-          panel.removeAttribute('hidden');
-          panel.classList.remove('qf-panel-animate');
-          void panel.offsetWidth;
-          panel.classList.add('qf-panel-animate');
-        } else {
-          panel.setAttribute('hidden', '');
-          panel.classList.remove('qf-panel-animate');
-        }
-      });
-    }
-
-    // Hero email capture wired to /api/leads + visual confirmation
     (function () {
       var heroForm = document.getElementById('hero-signup-form');
       var emailInput = document.getElementById('hero-email');
       var feedback = document.getElementById('hero-signup-feedback');
-      var submitBtn = document.getElementById('hero-signup-btn');
-      if (heroForm && emailInput && feedback) {
+
+      if (heroForm && emailInput && feedback && window.QFOptimistic) {
         heroForm.addEventListener('submit', function (e) {
           e.preventDefault();
-          var email = (emailInput.value || '').trim();
-          if (!email) return;
-          if (submitBtn) submitBtn.disabled = true;
-          fetch('/api/leads', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ source: 'hero', email: email })
-          })
-            .catch(function () {})
-            .finally(function () {
-              feedback.classList.remove('hidden');
-              heroForm.reset();
-              if (submitBtn) submitBtn.disabled = false;
-            });
+          var capturedEmail = (emailInput.value || '').trim();
+          if (!capturedEmail) return;
+
+          window.QFOptimistic.run({
+            key: 'hero:signup',
+            snapshot: function () {
+              return {
+                hidden: feedback.hidden,
+                text: feedback.textContent
+              };
+            },
+            applyOptimistic: function () {
+              feedback.textContent = 'Invite request received for ' + capturedEmail + '. Check your inbox to open your first board.';
+              feedback.hidden = false;
+              emailInput.value = '';
+            },
+            execute: function (signal) {
+              return window.QFOptimistic.fetchJson('/api/leads', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: signal,
+                body: JSON.stringify({ source: 'hero', email: capturedEmail })
+              });
+            },
+            rollback: function (prev) {
+              if (prev) {
+                feedback.hidden = Boolean(prev.hidden);
+                feedback.textContent = prev.text || '';
+              }
+            },
+            restoreInput: function () {
+              emailInput.value = capturedEmail;
+              emailInput.focus();
+            },
+            errorMessage: "We couldn't send your invite right now. Please check your connection and click Try again."
+          });
         });
       }
 
-      // Close video modal on backdrop click or Escape
-      var modal = document.getElementById('video-modal');
-      if (modal) {
-        modal.addEventListener('click', function (e) {
-          if (e.target === modal) modal.classList.add('hidden');
-        });
-        document.addEventListener('keydown', function (e) {
-          if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
-            modal.classList.add('hidden');
-          }
-        });
-      }
-
-      // Reflect signed-in session in top navigation
       fetch('/api/auth/me', { credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (data) {

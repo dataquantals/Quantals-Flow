@@ -59,6 +59,7 @@ export const WORKSPACE_ROUTES = [
   { id: 'dashboard.invoice',   pattern: '/dashboard/invoice/',          shell: 'invoice',   childKey: 'invoice',   sourceFile: 'invoice/index.html',             markerId: 'sheet',            auth: true },
   { id: 'dashboard.receipt',   pattern: '/dashboard/receipt/',          shell: 'receipt',   childKey: 'receipt',   sourceFile: 'receipt/index.html',             markerId: 'sheet',            auth: true },
   { id: 'dashboard.activity',  pattern: '/dashboard/activity/',         shell: 'activity',  childKey: 'activity',  sourceFile: 'activity/index.html',            markerId: '',                 auth: true },
+  { id: 'dashboard.backups',   pattern: '/dashboard/backups/',          shell: 'backups',   childKey: 'backups',   sourceFile: 'backups/index.html',             markerId: 'bkp-app',          auth: true },
   { id: 'dashboard.people',    pattern: '/dashboard/people/',           shell: 'people',    childKey: 'people',    sourceFile: 'people/index.html',              markerId: 'ppl-content',      auth: true },
   { id: 'dashboard.memory',    pattern: '/dashboard/memory/',           shell: 'memory',    childKey: 'memory',    sourceFile: 'memory/index.html',              markerId: 'mem-content',      auth: true },
   { id: 'dashboard.templates', pattern: '/dashboard/templates/',        shell: 'templates', childKey: 'templates', sourceFile: 'resources/templates/index.html', markerId: 'tpl-gallery-app',  auth: true },
@@ -105,6 +106,7 @@ export const LEGACY_ALIASES = {
   '/invoice/': '/dashboard/invoice/',
   '/receipt/': '/dashboard/receipt/',
   '/activity/': '/dashboard/activity/',
+  '/backups/': '/dashboard/backups/',
   '/people/': '/dashboard/people/',
   '/memory/': '/dashboard/memory/',
   '/dashboard/templates/': '/resources/templates/',
@@ -128,6 +130,7 @@ export const PROTECTED_ROUTES = [
   '/leaf',
   '/crm',
   '/activity',
+  '/backups',
   '/people',
   '/memory',
   '/onboarding'

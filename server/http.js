@@ -142,12 +142,15 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.gif': 'image/gif',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json; charset=utf-8'
 };
@@ -178,7 +181,7 @@ export function resolveStaticPath(urlPath) {
   return candidate;
 }
 
-export function sendFile(res, filePath) {
+export function sendFile(res, filePath, req) {
   const ext = path.extname(filePath).toLowerCase();
   const type = MIME[ext] || 'application/octet-stream';
   const stat = fs.statSync(filePath);
@@ -192,8 +195,23 @@ export function sendFile(res, filePath) {
   // Revalidate every time: cheap 304s, and edits always show up.
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Content-Type', type);
-  res.setHeader('Content-Length', stat.size);
+  res.setHeader('Accept-Ranges', 'bytes');
 
+  const rangeHeader = req && req.headers && req.headers.range;
+  if (rangeHeader && typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+    const parts = rangeHeader.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+    if (!Number.isNaN(start) && !Number.isNaN(end) && start >= 0 && end < stat.size && start <= end) {
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+      res.setHeader('Content-Length', end - start + 1);
+      res.writeHead(206);
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+  }
+
+  res.setHeader('Content-Length', stat.size);
   res.writeHead(200);
   fs.createReadStream(filePath).pipe(res);
 }

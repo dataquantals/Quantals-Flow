@@ -580,18 +580,69 @@ export default defineSchema({
     membershipId: v.string(),
     orgId: v.string(),
     userId: v.string(),
+    memberName: v.optional(v.string()),
+    memberEmail: v.optional(v.string()),
+    avatarUrl: v.optional(v.string()),
     role: v.string(),
     departmentId: v.optional(v.string()),
     teamId: v.optional(v.string()),
     jobTitle: v.optional(v.string()),
+    skillsJson: v.optional(v.string()),
+    metaJson: v.optional(v.string()),
     availability: v.optional(v.string()),
     workload: v.optional(v.number()),
     location: v.optional(v.string()),
-    joinedAt: v.number()
+    joinedAt: v.number(),
+    updatedAt: v.optional(v.number())
   })
     .index('by_org', ['orgId'])
     .index('by_user', ['userId'])
     .index('by_org_user', ['orgId', 'userId']),
+
+  orgDepartments: defineTable({
+    deptId: v.string(),
+    orgId: v.string(),
+    name: v.string(),
+    description: v.optional(v.string()),
+    headUserId: v.optional(v.string()),
+    goalsJson: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_org', ['orgId'])
+    .index('by_org_dept', ['orgId', 'deptId']),
+
+  orgTeams: defineTable({
+    teamId: v.string(),
+    orgId: v.string(),
+    departmentId: v.optional(v.string()),
+    name: v.string(),
+    description: v.optional(v.string()),
+    leadUserId: v.optional(v.string()),
+    needsJson: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_org', ['orgId'])
+    .index('by_org_team', ['orgId', 'teamId']),
+
+  orgInvitations: defineTable({
+    inviteId: v.string(),
+    orgId: v.string(),
+    email: v.optional(v.string()),
+    role: v.string(),
+    departmentId: v.optional(v.string()),
+    teamId: v.optional(v.string()),
+    token: v.string(),
+    inviteType: v.string(),
+    invitedBy: v.optional(v.string()),
+    status: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number()
+  })
+    .index('by_org', ['orgId'])
+    .index('by_org_invite', ['orgId', 'inviteId'])
+    .index('by_token', ['token']),
 
   /* ================================================================== *
    * Immutable Activity / Audit Logs
@@ -613,5 +664,114 @@ export default defineSchema({
   })
     .index('by_user', ['userId'])
     .index('by_created', ['createdAt'])
-    .index('by_action', ['actionType'])
+    .index('by_action', ['actionType']),
+
+  /* ================================================================== *
+   * Backup, Disaster Recovery & Restore Subsystem
+   * ================================================================== */
+  backupJobs: defineTable({
+    jobId: v.string(),
+    backupId: v.optional(v.string()),
+    operationType: v.string(), // 'backup' | 'restore' | 'retention' | 'verify'
+    backupType: v.string(), // 'full' | 'incremental' | 'pre_restore' | 'selective_restore' | 'full_restore' | 'test_restore'
+    triggerType: v.string(), // 'automatic' | 'scheduled' | 'manual' | 'pre_restore'
+    source: v.string(),
+    destination: v.string(),
+    status: v.string(), // 'queued' | 'running' | 'retrying' | 'completed' | 'partial' | 'failed' | 'interrupted'
+    idempotencyKey: v.optional(v.string()),
+    scopeJson: v.optional(v.string()),
+    recordsProcessed: v.number(),
+    filesProcessed: v.number(),
+    sizeBytes: v.number(),
+    checksum: v.optional(v.string()),
+    verificationStatus: v.string(), // 'pending' | 'verified' | 'failed' | 'skipped'
+    verificationJson: v.optional(v.string()),
+    retryCount: v.number(),
+    maxRetries: v.number(),
+    nextRetryAt: v.optional(v.number()),
+    startedAt: v.optional(v.number()),
+    completedAt: v.optional(v.number()),
+    durationMs: v.number(),
+    errorDetails: v.optional(v.string()),
+    actorId: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_job_id', ['jobId'])
+    .index('by_status', ['status'])
+    .index('by_created', ['createdAt'])
+    .index('by_idempotency', ['idempotencyKey']),
+
+  backupSnapshots: defineTable({
+    backupId: v.string(),
+    jobId: v.string(),
+    backupType: v.string(),
+    triggerType: v.string(),
+    source: v.string(),
+    destination: v.string(),
+    status: v.string(),
+    schemaVersion: v.number(),
+    storageProvider: v.string(),
+    convexStorageId: v.optional(v.string()),
+    localPath: v.optional(v.string()),
+    s3Key: v.optional(v.string()),
+    checksum: v.string(),
+    sizeBytes: v.number(),
+    recordsCount: v.number(),
+    filesCount: v.number(),
+    tablesJson: v.string(),
+    mediaManifestJson: v.string(),
+    verificationStatus: v.string(),
+    verifiedAt: v.optional(v.number()),
+    expiresAt: v.optional(v.number()),
+    pinned: v.boolean(),
+    actorId: v.string(),
+    createdAt: v.number()
+  })
+    .index('by_backup_id', ['backupId'])
+    .index('by_created', ['createdAt'])
+    .index('by_status', ['status']),
+
+  backupConfig: defineTable({
+    key: v.string(),
+    autoProtectEnabled: v.boolean(),
+    frequency: v.string(), // 'hourly' | '6h' | 'daily' | 'weekly'
+    retentionDays: v.number(),
+    maxSnapshots: v.number(),
+    keepLatestFull: v.number(),
+    debounceMs: v.number(),
+    cloudinaryVerifyEnabled: v.boolean(),
+    lastScheduledAt: v.optional(v.number()),
+    nextScheduledAt: v.optional(v.number()),
+    updatedBy: v.string(),
+    updatedAt: v.number()
+  })
+    .index('by_key', ['key']),
+
+  /* Append-only immutable backup & restore audit trail (never updated or deleted) */
+  backupAuditLogs: defineTable({
+    logId: v.string(),
+    jobId: v.optional(v.string()),
+    backupId: v.optional(v.string()),
+    actorId: v.string(),
+    actorName: v.string(),
+    operationType: v.string(),
+    triggerType: v.string(),
+    source: v.string(),
+    destination: v.string(),
+    status: v.string(),
+    durationMs: v.number(),
+    recordsProcessed: v.number(),
+    filesProcessed: v.number(),
+    verificationStatus: v.string(),
+    retryCount: v.number(),
+    restoreScope: v.optional(v.string()),
+    confirmationEvent: v.optional(v.string()),
+    errorDetails: v.optional(v.string()),
+    metadataJson: v.string(),
+    createdAt: v.number()
+  })
+    .index('by_log_id', ['logId'])
+    .index('by_created', ['createdAt'])
+    .index('by_operation', ['operationType'])
 });

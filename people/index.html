@@ -11,37 +11,44 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="/manifest.json" />
   <title>People & Teams | QuantalFlow</title>
-  <meta name="description" content="Multi-tenant organisation directory, departments, teams, Expert Finder, invitations, billing, and organisational memory." />
+  <meta name="description" content="Workspace people directory, teams & reporting lines, skills matrix & capacity outlook, leave calendar, roles & access, and invitations." />
   <meta name="robots" content="noindex" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&family=Fragment+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=53626842" />
-  <link rel="stylesheet" href="/assets/css/pages.css?v=6c89edac" />
-  <link rel="stylesheet" href="/assets/css/folder.css?v=57a2c866" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=e7f5efe2" />
+  <link rel="stylesheet" href="/assets/css/pages.css?v=097f022f" />
+  <link rel="stylesheet" href="/assets/css/folder.css?v=84a0fa3c" />
   <link rel="stylesheet" href="/assets/css/project-planning.css?v=18e59eab" />
   <link rel="stylesheet" href="/assets/css/project-os.css?v=d070eb29" />
-  <link rel="stylesheet" href="/assets/css/whiteboard-suite.css?v=b695c494" />
+  <link rel="stylesheet" href="/assets/css/whiteboard-suite.css?v=6094c47e" />
   <link rel="stylesheet" href="/assets/css/org-switcher.css?v=4006aa62" />
-  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=eb6295d5" />
+  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=087af7d7" />
   <link rel="icon" href="/assets/img/favicon.ico?v=53abecbc" sizes="16x16 32x32 48x48" />
   <link rel="icon" type="image/png" href="/assets/img/favicon-192.png?v=c3219264" sizes="192x192" />
   <link rel="icon" type="image/png" href="/assets/img/favicon.png?v=446cf5ea" sizes="512x512" />
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png?v=17cdea16" />
   <script src="/assets/js/save-state.js?v=d063b18d"></script>
+  <script src="/assets/js/optimistic-ui.js?v=6ed26112"></script>
   <script src="/assets/js/qf-dialog.js?v=d8c68d83"></script>
   <script src="/assets/js/org-switcher.js?v=d382b83a" defer></script>
   <script src="/assets/js/mobile-ux.js?v=91b8c7c0" defer></script>
 </head>
 <body class="dash-body">
 
-  <link rel="stylesheet" href="/assets/css/people.css?v=7745f452" />
+  <link rel="stylesheet" href="/assets/css/people.css?v=eaf9e50c" />
 
-  <header class="dash-top">
+  <header class="dash-top ppl-topbar">
     <a class="logo" href="/" aria-label="QuantalFlow home">
       <img class="logo__mark" src="/assets/img/logo.png?v=d12f8ae3" width="30" height="30" alt="" />
       <span class="logo__word">QuantalFlow</span>
     </a>
+
+    <div class="ppl-top-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="ppl-gsearch" type="text" aria-label="Search people" placeholder="Search people, teams or skills" autocomplete="off" />
+    </div>
+
     <div class="dash-top__right">
       <a class="btn btn--ghost dash-profile-btn" id="clerk-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
         <span class="dash-profile-avatar" id="dash-initial">&mdash;</span>
@@ -165,46 +172,41 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Activity Log</span>
         </a>
-        <a class="dash-nav__item" href="/dashboard/team/" style="text-decoration:none;">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span>Team Members</span>
-        </a>
         <a class="dash-nav__item" href="/profile/" style="text-decoration:none;">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           <span>Profile &amp; Settings</span>
         </a>
       </nav>
     </aside>
 
-    <main class="dash ppl-main">
-      <section class="dash__hero ppl-hero">
-        <div class="ppl-hero__row">
+    <main class="dash ppl-main" id="ppl-app">
+      <section class="ppl-panel" id="ppl-panel">
+        <div class="ppl-page-head">
           <div>
-            <h1 id="ppl-org-name">People &amp; Teams</h1>
-            <p>Manage your multi-tenant organisation structure, roles, skills, invitations, memory, and billing.</p>
-            <div class="ppl-hero__meta" id="ppl-org-meta"></div>
+            <h1>People &amp; Teams</h1>
+            <p id="ppl-org-sub">Loading workspace…</p>
           </div>
-          <a class="btn btn--blue" href="/onboarding/" style="text-decoration:none;">+ Create Organisation</a>
+          <div class="ppl-head-actions" id="ppl-head-actions">
+            <button type="button" class="ppl-btn" data-act="orgchart">Org chart</button>
+            <button type="button" class="ppl-btn" data-act="open-canvas" title="Generate an editable Mind Map board from your teams">Open on canvas</button>
+            <button type="button" class="ppl-btn" data-act="new-team" id="ppl-btn-new-team">New team</button>
+            <button type="button" class="ppl-btn primary" data-act="add-member" id="ppl-btn-add-member">Add member</button>
+          </div>
         </div>
+        <div class="ppl-facts" id="ppl-facts"></div>
+        <div class="ppl-tabs" id="ppl-tabs" role="tablist" aria-label="People and Teams views"></div>
+        <div class="ppl-content" id="ppl-content"></div>
       </section>
-
-      <section class="ppl-kpis" id="ppl-kpis"></section>
-
-      <div class="ppl-tabs" role="tablist">
-        <button type="button" class="ppl-tab is-active" data-tab="directory">User Directory</button>
-        <button type="button" class="ppl-tab" data-tab="orgchart">Org Chart &amp; Depts</button>
-        <button type="button" class="ppl-tab" data-tab="experts">Expert Finder</button>
-        <button type="button" class="ppl-tab" data-tab="invites">Invitations &amp; CSV</button>
-        <button type="button" class="ppl-tab" data-tab="memory">Org Memory</button>
-        <button type="button" class="ppl-tab" data-tab="billing">Billing &amp; Security</button>
-      </div>
-
-      <div id="ppl-content"></div>
     </main>
   </div>
 
-<script src="/assets/js/workspace-nav.js?v=47b25d34"></script>
-  <script src="/assets/js/workspace-router.js?v=bc8ff12c"></script>
-  <script src="/assets/js/people.js?v=6d034b3c"></script>
+  <div class="ppl-scrim" id="ppl-scrim"></div>
+  <aside class="ppl-drawer" id="ppl-drawer" aria-label="Member details"></aside>
+  <div class="ppl-modal" id="ppl-modal" role="dialog" aria-modal="true"><div class="ppl-mbox" id="ppl-mbox"></div></div>
+  <div id="ppl-toast" role="status" aria-live="polite"></div>
+
+<script src="/assets/js/workspace-nav.js?v=eafdef5a"></script>
+  <script src="/assets/js/workspace-router.js?v=13d45273"></script>
+  <script src="/assets/js/people.js?v=f0e868bd"></script>
 </body>
 </html>

@@ -93,18 +93,28 @@
     });
   }
 
+  var localDocsDirty = false;
+
   function loadDocs() {
     try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch (e) { return []; }
   }
 
   function saveDocs(docs) {
+    localDocsDirty = true;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(docs)); } catch (e) {}
     fetch('/api/os', {
       method: 'PUT',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state: { documents: docs } })
-    }).catch(function () {});
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        localDocsDirty = false;
+      })
+      .catch(function (err) {
+        console.error('[Documents] Convex sync failed:', err.message);
+      });
   }
 
   function toast(msg) {
@@ -377,7 +387,7 @@
     ]).then(function (results) {
       var data = results[0];
       var knData = results[1];
-      if (data && data.state && Array.isArray(data.state.documents) && data.state.documents.length && !loadDocs().length) {
+      if (data && data.state && Array.isArray(data.state.documents) && !localDocsDirty) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data.state.documents));
         renderLists();
       }

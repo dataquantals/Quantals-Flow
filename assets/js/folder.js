@@ -93,6 +93,8 @@
         countLabel: '',
         totalCount: null,
         onItemClick: null,
+        onItemDragStart: null,
+        onItemDragEnd: null,
         onClick: null,
         onOpen: null,
         onClose: null,
@@ -212,6 +214,23 @@
         }
         if (ext) sheet.dataset.ext = ext;
         sheet.title = item.title;
+        var rawItem = item.raw || item;
+        if (rawItem && rawItem.id && rawItem.type !== 'folder') {
+          sheet.draggable = true;
+          sheet.dataset.fileId = String(rawItem.id);
+          sheet.addEventListener('dragstart', function (event) {
+            event.stopPropagation();
+            if (event.dataTransfer) {
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('application/x-qf-file', String(rawItem.id));
+              event.dataTransfer.setData('text/plain', String(rawItem.id));
+            }
+            if (typeof o.onItemDragStart === 'function') o.onItemDragStart(rawItem, event);
+          });
+          sheet.addEventListener('dragend', function (event) {
+            if (typeof o.onItemDragEnd === 'function') o.onItemDragEnd(rawItem, event);
+          });
+        }
         sheet.addEventListener('click', function (event) {
           event.stopPropagation();
           if (typeof o.onItemClick === 'function') o.onItemClick(item.raw || item, index);

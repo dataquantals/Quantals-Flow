@@ -35,7 +35,7 @@
   --font-mono: 'Fragment Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   /* Fluid layout: the page is full-bleed and the gutters grow with the
      viewport, so there is never a fixed empty band at the edges. */
-  --gutter: clamp(20px, 3.4vw, 64px);
+  --gutter: clamp(16px, 3vw, 48px);
   --section-y: clamp(56px, 6.2vw, 128px);
   --measure: 62ch;
   --measure-sm: 52ch;

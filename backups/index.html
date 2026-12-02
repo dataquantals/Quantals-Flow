@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="QuantalFlow" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Backup & Recovery | QuantalFlow Admin</title>
+  <meta name="description" content="Production backup health, disaster recovery, verification, retention policies, and safe data restoration." />
+  <meta name="robots" content="noindex" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&family=Fragment+Mono&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=e7f5efe2" />
+  <link rel="stylesheet" href="/assets/css/pages.css?v=097f022f" />
+  <link rel="stylesheet" href="/assets/css/folder.css?v=84a0fa3c" />
+  <link rel="stylesheet" href="/assets/css/project-planning.css?v=18e59eab" />
+  <link rel="stylesheet" href="/assets/css/project-os.css?v=d070eb29" />
+  <link rel="stylesheet" href="/assets/css/whiteboard-suite.css?v=6094c47e" />
+  <link rel="stylesheet" href="/assets/css/org-switcher.css?v=4006aa62" />
+  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=087af7d7" />
+  <link rel="icon" href="/assets/img/favicon.ico?v=53abecbc" sizes="16x16 32x32 48x48" />
+  <link rel="icon" type="image/png" href="/assets/img/favicon-192.png?v=c3219264" sizes="192x192" />
+  <link rel="icon" type="image/png" href="/assets/img/favicon.png?v=446cf5ea" sizes="512x512" />
+  <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png?v=17cdea16" />
+  <script src="/assets/js/save-state.js?v=d063b18d"></script>
+  <script src="/assets/js/optimistic-ui.js?v=6ed26112"></script>
+  <script src="/assets/js/qf-dialog.js?v=d8c68d83"></script>
+  <script src="/assets/js/org-switcher.js?v=d382b83a" defer></script>
+  <script src="/assets/js/mobile-ux.js?v=91b8c7c0" defer></script>
+</head>
+<body class="dash-body bkp-body">
+
+  <link rel="stylesheet" href="/assets/css/backups.css" />
+
+  <header class="dash-top">
+    <a class="logo" href="/" aria-label="QuantalFlow home">
+      <img class="logo__mark" src="/assets/img/logo.png?v=d12f8ae3" width="30" height="30" alt="" />
+      <span class="logo__word">QuantalFlow</span>
+    </a>
+
+    <div class="dash-top__right">
+      <a class="btn btn--ghost dash-profile-btn" id="clerk-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
+        <span class="dash-profile-avatar" id="dash-initial">&mdash;</span>
+        <span id="dash-profile-name">Profile</span>
+      </a>
+    </div>
+  </header>
+
+  <div class="dash-layout">
+    <aside class="dash-sidebar" aria-label="Workspace navigation">
+      <a class="btn btn--blue dash-sidebar__create" href="/app/" style="text-decoration:none;">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New Board</span>
+      </a>
+
+      <nav class="dash-nav" aria-label="Primary">
+        <a class="dash-nav__item" href="/dashboard/" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+          <span>All Boards</span>
+        </a>
+        <a class="dash-nav__item" href="/dashboard/files/" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>Files</span>
+        </a>
+
+        <div class="dash-sidebar__section-label">Account</div>
+        <a class="dash-nav__item" id="nav-memory" href="/dashboard/memory/" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 2.8 1.6 5.2 4 6.3V18a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-2.7c2.4-1.1 4-3.5 4-6.3a7 7 0 0 0-7-7Z"/><path d="M9 22h6"/></svg>
+          <span>Organisational Memory</span>
+        </a>
+        <a class="dash-nav__item" id="nav-people" href="/dashboard/people/" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>People &amp; Teams</span>
+        </a>
+        <a class="dash-nav__item" id="nav-activity" href="/dashboard/activity/" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Activity Log</span>
+        </a>
+        <a class="dash-nav__item is-active" id="nav-backups" href="/dashboard/backups/" aria-current="page" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>Backup &amp; Recovery</span>
+        </a>
+        <a class="dash-nav__item" href="/profile/" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span>Profile &amp; Settings</span>
+        </a>
+      </nav>
+    </aside>
+
+    <main class="dash bkp-main" id="bkp-app">
+      <!-- Header & Primary Actions -->
+      <section class="bkp-header">
+        <div>
+          <div class="bkp-title-row">
+            <h1>Backup &amp; Disaster Recovery</h1>
+            <span class="bkp-badge bkp-badge--neutral" id="bkp-health-badge">Checking&hellip;</span>
+          </div>
+          <p class="bkp-subtitle">Automated data protection, verified off-platform archives, Cloudinary media checks, and safe administrator-controlled restoration.</p>
+        </div>
+        <div class="bkp-actions">
+          <button type="button" class="btn btn--blue" id="btn-backup-now">Backup Now</button>
+          <button type="button" class="btn btn--ghost" id="btn-open-restore">Restore Backup</button>
+          <button type="button" class="btn btn--ghost" id="btn-run-retention">Run Retention</button>
+          <button type="button" class="btn btn--ghost" id="btn-refresh-all">Refresh</button>
+        </div>
+      </section>
+
+      <div class="bkp-alert" id="bkp-alert" role="status" aria-live="polite" hidden></div>
+
+      <!-- Health Overview KPI Grid -->
+      <section class="bkp-kpi-grid" aria-label="Backup health overview">
+        <div class="bkp-kpi">
+          <span class="bkp-kpi__label">Last Successful Backup</span>
+          <strong class="bkp-kpi__value" id="kpi-last-success">&mdash;</strong>
+          <span class="bkp-kpi__meta" id="kpi-last-id">No verified snapshot yet</span>
+        </div>
+        <div class="bkp-kpi">
+          <span class="bkp-kpi__label">Next Scheduled Backup</span>
+          <strong class="bkp-kpi__value" id="kpi-next-scheduled">&mdash;</strong>
+          <span class="bkp-kpi__meta" id="kpi-schedule-freq">Frequency: &mdash;</span>
+        </div>
+        <div class="bkp-kpi">
+          <span class="bkp-kpi__label">Available Backups</span>
+          <strong class="bkp-kpi__value" id="kpi-total-backups">0</strong>
+          <span class="bkp-kpi__meta" id="kpi-verified-backups">0 verified</span>
+        </div>
+        <div class="bkp-kpi">
+          <span class="bkp-kpi__label">Backup Failures</span>
+          <strong class="bkp-kpi__value" id="kpi-failure-count">0</strong>
+          <span class="bkp-kpi__meta">Failed, partial, or interrupted</span>
+        </div>
+        <div class="bkp-kpi">
+          <span class="bkp-kpi__label">Archive Storage Usage</span>
+          <strong class="bkp-kpi__value" id="kpi-storage-usage">0 B</strong>
+          <span class="bkp-kpi__meta">Compressed verified archives</span>
+        </div>
+      </section>
+
+      <!-- Destination Health Strip -->
+      <section class="bkp-section" aria-label="Backup destinations">
+        <h2 class="bkp-section__title">Destination Health</h2>
+        <div class="bkp-dest-grid" id="bkp-dest-grid">
+          <div class="bkp-dest-card"><span class="bkp-dest-card__name">Convex Cloud</span><span class="bkp-badge bkp-badge--neutral">Loading&hellip;</span></div>
+          <div class="bkp-dest-card"><span class="bkp-dest-card__name">Cloudinary Media</span><span class="bkp-badge bkp-badge--neutral">Loading&hellip;</span></div>
+          <div class="bkp-dest-card"><span class="bkp-dest-card__name">Local Archive Vault</span><span class="bkp-badge bkp-badge--neutral">Loading&hellip;</span></div>
+          <div class="bkp-dest-card"><span class="bkp-dest-card__name">Off-Platform S3 / R2</span><span class="bkp-badge bkp-badge--neutral">Loading&hellip;</span></div>
+        </div>
+      </section>
+
+      <!-- Navigation Tabs -->
+      <div class="bkp-tabs" role="tablist" aria-label="Backup sections">
+        <button type="button" class="bkp-tab is-active" role="tab" aria-selected="true" data-tab="history">Backup History</button>
+        <button type="button" class="bkp-tab" role="tab" aria-selected="false" data-tab="restores">Restore History</button>
+        <button type="button" class="bkp-tab" role="tab" aria-selected="false" data-tab="logs">Immutable Audit Logs</button>
+        <button type="button" class="bkp-tab" role="tab" aria-selected="false" data-tab="settings">Schedule &amp; Retention</button>
+      </div>
+
+      <!-- TAB 1: BACKUP HISTORY -->
+      <section class="bkp-panel" id="panel-history" role="tabpanel">
+        <div class="bkp-filters">
+          <select id="filter-status" aria-label="Filter by status">
+            <option value="all">All Statuses</option>
+            <option value="completed">Completed</option>
+            <option value="partial">Partial</option>
+            <option value="retrying">Retrying</option>
+            <option value="failed">Failed</option>
+            <option value="interrupted">Interrupted</option>
+          </select>
+          <select id="filter-type" aria-label="Filter by backup type">
+            <option value="all">All Types</option>
+            <option value="full">Full Snapshot</option>
+            <option value="incremental">Incremental</option>
+            <option value="pre_restore">Pre-Restore Safety</option>
+          </select>
+          <select id="filter-dest" aria-label="Filter by destination">
+            <option value="all">All Destinations</option>
+            <option value="local_vault">Local Vault</option>
+            <option value="convex_storage">Convex Storage</option>
+            <option value="s3_offplatform">S3 / R2 Off-Platform</option>
+          </select>
+          <input type="date" id="filter-date-from" aria-label="From date" />
+          <input type="date" id="filter-date-to" aria-label="To date" />
+          <button type="button" class="btn btn--ghost" id="btn-apply-filters">Apply Filters</button>
+        </div>
+
+        <div class="bkp-table-wrap">
+          <table class="bkp-table">
+            <thead>
+              <tr>
+                <th>Backup ID</th>
+                <th>Type / Trigger</th>
+                <th>Date &amp; Time</th>
+                <th>Source &rarr; Destination</th>
+                <th>Status</th>
+                <th>Records / Files</th>
+                <th>Size</th>
+                <th>Verification</th>
+                <th>Retries</th>
+                <th>Duration</th>
+                <th>Error Details</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="bkp-history-tbody">
+              <tr><td colspan="12" class="bkp-empty">Loading backup history&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 2: RESTORE HISTORY -->
+      <section class="bkp-panel" id="panel-restores" role="tabpanel" hidden>
+        <div class="bkp-table-wrap">
+          <table class="bkp-table">
+            <thead>
+              <tr>
+                <th>Restore Job ID</th>
+                <th>Mode</th>
+                <th>Backup Reference</th>
+                <th>Date &amp; Time</th>
+                <th>Status</th>
+                <th>Records / Files</th>
+                <th>Verification</th>
+                <th>Duration</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="bkp-restores-tbody">
+              <tr><td colspan="9" class="bkp-empty">Loading restore history&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: IMMUTABLE AUDIT LOGS -->
+      <section class="bkp-panel" id="panel-logs" role="tabpanel" hidden>
+        <div class="bkp-filters">
+          <select id="filter-log-op" aria-label="Filter audit log by operation">
+            <option value="all">All Operations</option>
+            <option value="backup">Backup</option>
+            <option value="restore">Restore</option>
+            <option value="restore_plan">Restore Plan / Approval</option>
+            <option value="verify">Integrity Verification</option>
+            <option value="download">Archive Download</option>
+            <option value="retention">Retention Policy</option>
+            <option value="config_update">Config Update</option>
+            <option value="unauthorized_access">Blocked Access</option>
+          </select>
+          <span class="bkp-badge bkp-badge--info">Append-Only Immutable Store</span>
+        </div>
+        <div class="bkp-table-wrap">
+          <table class="bkp-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Operation</th>
+                <th>Actor</th>
+                <th>Backup / Job ID</th>
+                <th>Status</th>
+                <th>Verification</th>
+                <th>Confirmation / Scope</th>
+                <th>Error Details</th>
+              </tr>
+            </thead>
+            <tbody id="bkp-logs-tbody">
+              <tr><td colspan="8" class="bkp-empty">Loading audit logs&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 4: SCHEDULE & RETENTION CONFIGURATION -->
+      <section class="bkp-panel" id="panel-settings" role="tabpanel" hidden>
+        <form class="bkp-config-form" id="bkp-config-form">
+          <div class="bkp-form-grid">
+            <label class="bkp-field">
+              <span>Scheduled Backup Frequency</span>
+              <select id="cfg-frequency">
+                <option value="hourly">Hourly</option>
+                <option value="6h">Every 6 Hours</option>
+                <option value="daily">Daily (Recommended)</option>
+                <option value="weekly">Weekly</option>
+              </select>
+            </label>
+            <label class="bkp-field">
+              <span>Retention Period (Days)</span>
+              <input type="number" id="cfg-retention-days" min="1" max="3650" value="30" />
+            </label>
+            <label class="bkp-field">
+              <span>Maximum Stored Snapshots</span>
+              <input type="number" id="cfg-max-snapshots" min="3" max="1000" value="50" />
+            </label>
+            <label class="bkp-field">
+              <span>Protected Latest Full Backups</span>
+              <input type="number" id="cfg-keep-latest-full" min="1" max="50" value="3" />
+            </label>
+            <label class="bkp-field">
+              <span>Auto-Backup Coalescing Window (ms)</span>
+              <input type="number" id="cfg-debounce-ms" min="1000" max="300000" step="1000" value="30000" />
+            </label>
+          </div>
+
+          <div class="bkp-check-row">
+            <label class="bkp-checkbox">
+              <input type="checkbox" id="cfg-auto-protect" checked />
+              <span>Enable automatic event-driven incremental protection on critical user writes</span>
+            </label>
+            <label class="bkp-checkbox">
+              <input type="checkbox" id="cfg-cloudinary-verify" checked />
+              <span>Verify Cloudinary media asset existence during backup &amp; restore</span>
+            </label>
+          </div>
+
+          <div class="bkp-form-actions">
+            <button type="submit" class="btn btn--blue" id="btn-save-config">Save Configuration</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- SAFE RESTORE WIZARD MODAL -->
+  <div class="bkp-modal-backdrop" id="bkp-restore-modal" hidden>
+    <div class="bkp-modal" role="dialog" aria-modal="true" aria-labelledby="bkp-restore-title">
+      <div class="bkp-modal__header">
+        <h2 id="bkp-restore-title">Safe Data Restoration</h2>
+        <button type="button" class="bkp-modal__close" id="btn-close-restore" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="bkp-modal__body">
+        <div class="bkp-field">
+          <label for="rst-backup-select">1. Select Verified Backup</label>
+          <select id="rst-backup-select"></select>
+        </div>
+
+        <div class="bkp-field">
+          <label for="rst-mode-select">2. Select Restore Mode</label>
+          <select id="rst-mode-select">
+            <option value="test_restore">Test Restore (Isolated Staging Dry-Run — Safe)</option>
+            <option value="selective_restore">Selective Restore (Selected Modules Only)</option>
+            <option value="full_restore">Full Restore (Overwrite Production Database)</option>
+          </select>
+        </div>
+
+        <div class="bkp-selective-box" id="rst-selective-box" hidden>
+          <p class="bkp-selective-box__label">Select modules to restore (unrelated production data is preserved):</p>
+          <div class="bkp-domain-grid" id="rst-domains">
+            <label><input type="checkbox" value="boards" checked /> Boards</label>
+            <label><input type="checkbox" value="project_plans" /> Project Plans</label>
+            <label><input type="checkbox" value="files" /> Files &amp; Folders</label>
+            <label><input type="checkbox" value="quotations" /> Quotations</label>
+            <label><input type="checkbox" value="invoices" /> Invoices</label>
+            <label><input type="checkbox" value="receipts" /> Receipts</label>
+            <label><input type="checkbox" value="notepads" /> Notepads</label>
+            <label><input type="checkbox" value="knowledge" /> Knowledge Hub</label>
+            <label><input type="checkbox" value="os" /> OS Workspace</label>
+            <label><input type="checkbox" value="leaf" /> Leaf Workspace</label>
+            <label><input type="checkbox" value="crm" /> CRM Workspace</label>
+            <label><input type="checkbox" value="orgs" /> Organisations (Tenants)</label>
+            <label><input type="checkbox" value="memory" /> Organisational Memory</label>
+          </div>
+          <div class="bkp-form-grid" style="margin-top:10px; margin-bottom:0;">
+            <label class="bkp-field">
+              <span>Optional: Restrict to Tenant / Org ID</span>
+              <input type="text" id="rst-org-id" placeholder="e.g. org_... (single tenant only)" />
+            </label>
+            <label class="bkp-field">
+              <span>Optional: Restrict to User ID</span>
+              <input type="text" id="rst-user-id" placeholder="Leave blank for all users" />
+            </label>
+          </div>
+        </div>
+
+        <div class="bkp-modal-actions-inline">
+          <button type="button" class="btn btn--ghost" id="btn-preview-restore">Inspect Backup &amp; Compute Impact</button>
+        </div>
+
+        <!-- Preview & Confirmation Box -->
+        <div class="bkp-preview-box" id="rst-preview-box" hidden>
+          <div class="bkp-impact-banner" id="rst-impact-banner"></div>
+          <div class="bkp-preview-meta" id="rst-preview-meta"></div>
+          <div class="bkp-table-wrap" style="max-height:180px; margin-top:10px;">
+            <table class="bkp-table">
+              <thead><tr><th>Table</th><th>Backup Rows</th><th>Current Rows</th><th>Delta</th></tr></thead>
+              <tbody id="rst-coverage-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="bkp-confirm-box" id="rst-confirm-box" hidden>
+            <label class="bkp-checkbox">
+              <input type="checkbox" id="rst-confirm-check" />
+              <span>I understand the recovery impact and confirm a pre-restore safety backup will be created before applying changes.</span>
+            </label>
+            <div class="bkp-field" id="rst-second-confirm-wrap" hidden style="margin-top:10px;">
+              <label for="rst-second-confirm">Second Confirmation (Destructive Full Restore) — Type <code id="rst-required-phrase"></code></label>
+              <input type="text" id="rst-second-confirm" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Post-Restore Health Summary -->
+        <div class="bkp-result-box" id="rst-result-box" hidden></div>
+      </div>
+
+      <div class="bkp-modal__footer">
+        <button type="button" class="btn btn--ghost" id="btn-cancel-restore">Cancel</button>
+        <button type="button" class="btn btn--blue" id="btn-execute-restore" disabled>Execute Restore</button>
+      </div>
+    </div>
+  </div>
+
+<script src="/assets/js/workspace-nav.js?v=eafdef5a"></script>
+  <script src="/assets/js/workspace-router.js?v=13d45273"></script>
+  <script src="/assets/js/backups.js"></script>
+</body>
+</html>

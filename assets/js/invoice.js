@@ -195,6 +195,7 @@
         }
       });
     }).catch(function (err) {
+      console.error('[' + 'invoice.js' + '] Convex sync error:', err);
       dirty = true;
       setStatus('error', 'Could not save (' + err.message + '). Retrying\u2026');
       saveTimer = setTimeout(save, RETRY_DELAY_MS);
@@ -987,8 +988,6 @@
           scheduleSave();
         } else {
           setStatus('saved', 'All changes saved');
-          // Ensure existing invoice is also synced to Convex Cloud
-          save();
         }
       })
       .catch(function (err) {

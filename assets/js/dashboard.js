@@ -172,7 +172,8 @@
         window.DashboardFiles.onShow();
       }
     } else if (isTeam) {
-      loadTeamMembers();
+      window.location.replace('/dashboard/people/');
+      return;
     } else {
       renderBoards();
     }
@@ -243,18 +244,37 @@
     grid.innerHTML = html;
 
     grid.querySelectorAll('[data-star-id]').forEach(function (btn) {
-      btn.addEventListener('click', async function (e) {
+      btn.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
         var id = btn.dataset.starId;
         var board = allBoards.find(function (item) { return item.id === id; });
         if (!board) return;
-        board.starred = !board.starred;
-        renderBoards();
-        await fetch('/api/boards/' + encodeURIComponent(id), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ starred: board.starred })
+        var nextStarred = !board.starred;
+
+        window.QFOptimistic.run({
+          key: 'board:star:' + id,
+          snapshot: function () { return allBoards; },
+          applyOptimistic: function () {
+            var target = allBoards.find(function (item) { return item.id === id; });
+            if (target) target.starred = nextStarred;
+            renderBoards();
+          },
+          execute: function (signal) {
+            return window.QFOptimistic.fetchJson('/api/boards/' + encodeURIComponent(id), {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              signal: signal,
+              body: JSON.stringify({ starred: nextStarred })
+            });
+          },
+          rollback: function (prevBoards) {
+            if (Array.isArray(prevBoards)) {
+              allBoards = prevBoards;
+              renderBoards();
+            }
+          },
+          errorMessage: "We couldn't update your starred board right now. Please check your connection and click Try again."
         });
       });
     });
@@ -275,29 +295,32 @@
         });
         if (!confirmed) return;
 
-        var removed = allBoards.slice();
-        allBoards = allBoards.filter(function (item) { return item.id !== id; });
-        renderBoards();
-
-        try {
-          var res = await fetch('/api/boards/' + encodeURIComponent(id), { method: 'DELETE' });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          var data = await res.json().catch(function () { return {}; });
-          if (!data.ok) throw new Error('Delete rejected');
-          if (data.convexSynced === false) {
-            console.warn('[dashboard] board removed locally but Convex mirror failed for', id);
-          }
-        } catch (err) {
-          // Put the card back rather than showing a delete that did not happen.
-          allBoards = removed;
-          renderBoards();
-          await window.QFDialog.alert({
-            title: 'Delete failed',
-            message: 'Could not delete that board. Please try again.',
-            buttonLabel: 'OK',
-            tone: 'danger'
-          });
-        }
+        window.QFOptimistic.run({
+          key: 'board:delete:' + id,
+          snapshot: function () { return allBoards; },
+          applyOptimistic: function () {
+            allBoards = allBoards.filter(function (item) { return item.id !== id; });
+            renderBoards();
+          },
+          execute: function (signal) {
+            return window.QFOptimistic.fetchJson('/api/boards/' + encodeURIComponent(id), {
+              method: 'DELETE',
+              signal: signal
+            });
+          },
+          onCommit: function (data) {
+            if (data && data.convexSynced === false) {
+              console.warn('[dashboard] board removed locally but Convex mirror failed for', id);
+            }
+          },
+          rollback: function (prevBoards) {
+            if (Array.isArray(prevBoards)) {
+              allBoards = prevBoards;
+              renderBoards();
+            }
+          },
+          errorMessage: "We couldn't delete " + label + " right now. Your board is safe — please check your connection and click Try again."
+        });
       });
     });
   }
@@ -887,72 +910,120 @@
 
   var teamForm = document.getElementById('team-invite-form');
   if (teamForm) {
-    teamForm.addEventListener('submit', async function (e) {
+    teamForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var emailInput = document.getElementById('team-invite-emails');
       var permSelect = document.getElementById('team-invite-permission');
-      var submitBtn = document.getElementById('team-invite-submit');
       if (!emailInput || !permSelect) return;
 
       var emails = emailInput.value.trim();
       var permission = permSelect.value || 'editor';
       if (!emails) return;
 
-      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending\u2026'; }
-      setTeamStatus('', false);
-      try {
-        var res = await fetch('/api/workspace/invitations', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emails: emails, permission: permission })
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) throw new Error(data.error || 'Could not send invitation.');
-        if (data.workspace) {
-          teamState = { canManage: Boolean(data.workspace.canManage), members: data.workspace.members || [] };
+      var parsedEmails = emails.split(/[\s,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+
+      window.QFOptimistic.run({
+        key: 'dashboard:team:invite',
+        snapshot: function () { return teamState; },
+        applyOptimistic: function () {
+          setTeamStatus('Invitation sent to ' + parsedEmails.join(', ') + '.', false);
+          var optimisticMembers = parsedEmails.map(function (addr, idx) {
+            return {
+              id: 'opt-invite-' + Date.now() + '-' + idx,
+              name: addr.split('@')[0] || addr,
+              email: addr,
+              permission: permission,
+              status: 'pending'
+            };
+          });
+          teamState = {
+            canManage: teamState.canManage,
+            members: (teamState.members || []).concat(optimisticMembers)
+          };
           renderTeamMembers();
-        } else {
-          await loadTeamMembers();
-        }
-        emailInput.value = '';
-        var summary = (data.invited || []).filter(function (x) { return !x.skipped; }).map(function (x) {
-          return x.email + ' (' + (x.status === 'active' ? 'Active immediately' : 'Pending signup') + ')';
-        }).join(', ');
-        setTeamStatus(summary ? 'Invited: ' + summary : 'Invitation updated.', false);
-      } catch (err) {
-        setTeamStatus(err.message || 'Failed to invite member.', true);
-      } finally {
-        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Send Invite'; }
-      }
+          emailInput.value = '';
+        },
+        execute: function (signal) {
+          return window.QFOptimistic.fetchJson('/api/workspace/invitations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: signal,
+            body: JSON.stringify({ emails: emails, permission: permission })
+          });
+        },
+        onCommit: function (data) {
+          if (data && data.workspace) {
+            teamState = { canManage: Boolean(data.workspace.canManage), members: data.workspace.members || [] };
+            renderTeamMembers();
+          } else {
+            loadTeamMembers();
+          }
+          var summary = ((data && data.invited) || []).filter(function (x) { return !x.skipped; }).map(function (x) {
+            return x.email + ' (' + (x.status === 'active' ? 'Active immediately' : 'Pending signup') + ')';
+          }).join(', ');
+          setTeamStatus(summary ? 'Invited: ' + summary : 'Invitation updated.', false);
+        },
+        rollback: function (prevState) {
+          if (prevState) {
+            teamState = prevState;
+            renderTeamMembers();
+          }
+          setTeamStatus('', false);
+        },
+        restoreInput: function () {
+          emailInput.value = emails;
+          permSelect.value = permission;
+          emailInput.focus();
+        },
+        errorMessage: "We couldn't send those team invitations right now. Your email list is still here — please check your connection and click Try again."
+      });
     });
   }
 
   var teamListEl = document.getElementById('team-members-list');
   if (teamListEl) {
-    teamListEl.addEventListener('change', async function (e) {
+    teamListEl.addEventListener('change', function (e) {
       var sel = e.target.closest('[data-member-perm]');
       if (!sel) return;
       var memberId = sel.getAttribute('data-member-perm');
       var permission = sel.value;
-      try {
-        var res = await fetch('/api/workspace/members/' + encodeURIComponent(memberId), {
-          method: 'PATCH',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ permission: permission })
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) throw new Error(data.error || 'Failed to update role.');
-        if (data.workspace) {
-          teamState = { canManage: Boolean(data.workspace.canManage), members: data.workspace.members || [] };
+
+      window.QFOptimistic.run({
+        key: 'dashboard:team:perm:' + memberId,
+        snapshot: function () { return teamState; },
+        applyOptimistic: function () {
+          teamState = {
+            canManage: teamState.canManage,
+            members: (teamState.members || []).map(function (m) {
+              return String(m.id) === String(memberId) ? Object.assign({}, m, { permission: permission }) : m;
+            })
+          };
           renderTeamMembers();
-        }
-        setTeamStatus('Member permission updated.', false);
-      } catch (err) {
-        setTeamStatus(err.message, true);
-        loadTeamMembers();
-      }
+          setTeamStatus('Member permission updated.', false);
+        },
+        execute: function (signal) {
+          return window.QFOptimistic.fetchJson('/api/workspace/members/' + encodeURIComponent(memberId), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            signal: signal,
+            body: JSON.stringify({ permission: permission })
+          });
+        },
+        onCommit: function (data) {
+          if (data && data.workspace) {
+            teamState = { canManage: Boolean(data.workspace.canManage), members: data.workspace.members || [] };
+            renderTeamMembers();
+          }
+        },
+        rollback: function (prevState) {
+          if (prevState) {
+            teamState = prevState;
+            renderTeamMembers();
+          }
+          setTeamStatus('', false);
+        },
+        errorMessage: "We couldn't update that member's role right now. Please check your connection and click Try again."
+      });
     });
 
     teamListEl.addEventListener('click', async function (e) {
@@ -967,21 +1038,39 @@
         tone: 'danger'
       });
       if (!confirmed) return;
-      try {
-        var res = await fetch('/api/workspace/members/' + encodeURIComponent(memberId), {
-          method: 'DELETE',
-          credentials: 'same-origin'
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) throw new Error(data.error || 'Failed to remove member.');
-        if (data.workspace) {
-          teamState = { canManage: Boolean(data.workspace.canManage), members: data.workspace.members || [] };
+
+      window.QFOptimistic.run({
+        key: 'dashboard:team:remove:' + memberId,
+        snapshot: function () { return teamState; },
+        applyOptimistic: function () {
+          teamState = {
+            canManage: teamState.canManage,
+            members: (teamState.members || []).filter(function (m) { return String(m.id) !== String(memberId); })
+          };
           renderTeamMembers();
-        }
-        setTeamStatus('Member removed.', false);
-      } catch (err) {
-        setTeamStatus(err.message, true);
-      }
+          setTeamStatus('Member removed.', false);
+        },
+        execute: function (signal) {
+          return window.QFOptimistic.fetchJson('/api/workspace/members/' + encodeURIComponent(memberId), {
+            method: 'DELETE',
+            signal: signal
+          });
+        },
+        onCommit: function (data) {
+          if (data && data.workspace) {
+            teamState = { canManage: Boolean(data.workspace.canManage), members: data.workspace.members || [] };
+            renderTeamMembers();
+          }
+        },
+        rollback: function (prevState) {
+          if (prevState) {
+            teamState = prevState;
+            renderTeamMembers();
+          }
+          setTeamStatus('', false);
+        },
+        errorMessage: "We couldn't remove that team member right now. Please check your connection and click Try again."
+      });
     });
   }
 })();

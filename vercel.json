@@ -26,6 +26,8 @@
     { "source": "/dashboard/crm/", "destination": "/crm/index.html" },
     { "source": "/dashboard/activity", "destination": "/activity/index.html" },
     { "source": "/dashboard/activity/", "destination": "/activity/index.html" },
+    { "source": "/dashboard/backups", "destination": "/backups/index.html" },
+    { "source": "/dashboard/backups/", "destination": "/backups/index.html" },
     { "source": "/dashboard/people", "destination": "/people/index.html" },
     { "source": "/dashboard/people/", "destination": "/people/index.html" },
     { "source": "/dashboard/memory", "destination": "/memory/index.html" },

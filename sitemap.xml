@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://quantalflow.com/activity/</loc><changefreq>weekly</changefreq></url>
   <url><loc>https://quantalflow.com/app/</loc><changefreq>weekly</changefreq></url>
+  <url><loc>https://quantalflow.com/backups/</loc><changefreq>weekly</changefreq></url>
   <url><loc>https://quantalflow.com/crm/</loc><changefreq>weekly</changefreq></url>
   <url><loc>https://quantalflow.com/dashboard/</loc><changefreq>weekly</changefreq></url>
   <url><loc>https://quantalflow.com/documents/</loc><changefreq>weekly</changefreq></url>

@@ -653,3 +653,380 @@ export function buildMarkdownDocument(rawDoc) {
   }
   return lines.join('\n');
 }
+
+/* ==========================================================================
+   Standards-Compliant Binary Generators for Seeded Workspace Vault Files
+   Ensures every seeded `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.png`, and `.zip`
+   in `/dashboard/files/` previews and downloads as a genuine, valid file.
+   ========================================================================== */
+
+function pdfEsc(str) {
+  return String(str || '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+function buildValidPdfBuffer({ title, uploadedBy = 'QuantalFlow', createdAt = Date.now() }) {
+  const dateStr = new Date(Number(createdAt) || Date.now()).toISOString().slice(0, 10);
+  const cleanTitle = String(title || 'QuantalFlow Document').replace(/\.[^.]+$/, '');
+  const streamLines = [
+    'BT',
+    '/F1 20 Tf',
+    '56 750 Td',
+    `(${pdfEsc(cleanTitle)}) Tj`,
+    '/F1 10 Tf',
+    '0 -24 Td',
+    `(QuantalFlow Workspace Vault  |  Prepared by: ${pdfEsc(uploadedBy)}  |  Date: ${pdfEsc(dateStr)}) Tj`,
+    '/F1 12 Tf',
+    '0 -36 Td',
+    '(Executive Reference Summary) Tj',
+    '/F1 10.5 Tf',
+    '0 -20 Td',
+    `(Document File: ${pdfEsc(title || cleanTitle)}) Tj`,
+    '0 -16 Td',
+    '(This controlled workspace reference document is stored in your QuantalFlow Files Vault.) Tj',
+    '0 -16 Td',
+    '(Upload a replacement revision at any time to supersede this baseline workspace copy.) Tj',
+    'ET'
+  ];
+  const contentStream = streamLines.join('\n');
+  const contentBytes = Buffer.byteLength(contentStream, 'utf8');
+
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `5 0 obj\n<< /Length ${contentBytes} >>\nstream\n${contentStream}\nendstream\nendobj\n`
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj;
+  }
+  const xrefStart = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i += 1) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from(pdf, 'utf8');
+}
+
+function buildValidXlsxBuffer({ title, uploadedBy = 'QuantalFlow', createdAt = Date.now() }) {
+  const cleanTitle = xmlEsc(String(title || 'Workbook').replace(/\.[^.]+$/, ''));
+  const dateStr = xmlEsc(new Date(Number(createdAt) || Date.now()).toISOString().slice(0, 10));
+  const author = xmlEsc(uploadedBy || 'QuantalFlow');
+
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+
+  const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+
+  const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`;
+
+  const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>${cleanTitle}</t></is></c></row>
+    <row r="2"><c r="A2" t="inlineStr"><is><t>Prepared By</t></is></c><c r="B2" t="inlineStr"><is><t>${author}</t></is></c></row>
+    <row r="3"><c r="A3" t="inlineStr"><is><t>Date</t></is></c><c r="B3" t="inlineStr"><is><t>${dateStr}</t></is></c></row>
+    <row r="5"><c r="A5" t="inlineStr"><is><t>Item</t></is></c><c r="B5" t="inlineStr"><is><t>Status</t></is></c></row>
+    <row r="6"><c r="A6" t="inlineStr"><is><t>Baseline Schedule &amp; Records</t></is></c><c r="B6" t="inlineStr"><is><t>Verified</t></is></c></row>
+  </sheetData>
+</worksheet>`;
+
+  return buildZip([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rootRels },
+    { name: 'xl/workbook.xml', data: workbook },
+    { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet1 }
+  ]);
+}
+
+function pngChunk(typeStr, dataBuf) {
+  const typeBuf = Buffer.from(typeStr, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(dataBuf.length, 0);
+  const crcInput = Buffer.concat([typeBuf, dataBuf]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([lenBuf, typeBuf, dataBuf, crcBuf]);
+}
+
+function buildValidPngBuffer() {
+  const width = 320;
+  const height = 180;
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // 8-bit depth
+  ihdr[9] = 2; // RGB truecolor
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  // Render a crisp slate-blue QuantalFlow blueprint card gradient
+  const rowBytes = 1 + width * 3;
+  const raw = Buffer.alloc(height * rowBytes);
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * rowBytes;
+    raw[rowStart] = 0; // filter type None
+    for (let x = 0; x < width; x += 1) {
+      const p = rowStart + 1 + x * 3;
+      const isGrid = (x % 32 === 0) || (y % 32 === 0);
+      raw[p] = isGrid ? 59 : 30;
+      raw[p + 1] = isGrid ? 130 : 64;
+      raw[p + 2] = isGrid ? 246 : 175;
+    }
+  }
+  const idat = zlib.deflateSync(raw, { level: 6 });
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0))
+  ]);
+}
+
+export function buildSeededFileBuffer(file = {}) {
+  const name = String(file.name || 'document.pdf');
+  const ext = String(file.extension || (name.includes('.') ? name.split('.').pop() : 'pdf')).toLowerCase();
+  const cleanTitle = name.replace(/\.[^.]+$/, '') || 'Workspace Document';
+  const uploadedBy = file.uploaded_by || file.uploadedBy || 'QuantalFlow';
+  const createdAt = file.created_at || file.createdAt || Date.now();
+
+  const docPayload = {
+    title: cleanTitle,
+    type: 'Workspace Reference Document',
+    audience: 'Workspace Members',
+    source: 'QuantalFlow Vault',
+    status: 'Approved',
+    sections: [
+      {
+        heading: 'Document Overview',
+        paragraphs: [
+          `Reference copy for "${name}" maintained in your QuantalFlow Files Manager.`,
+          `Prepared by ${uploadedBy}.`
+        ],
+        bullets: ['Controlled workspace record', 'Ready for review and export']
+      }
+    ]
+  };
+
+  if (ext === 'pdf') {
+    return { buffer: buildValidPdfBuffer({ title: name, uploadedBy, createdAt }), mimeType: 'application/pdf' };
+  }
+  if (ext === 'docx' || ext === 'doc') {
+    return {
+      buffer: buildDocxBuffer(docPayload),
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    };
+  }
+  if (ext === 'pptx' || ext === 'ppt') {
+    return {
+      buffer: buildPptxBuffer(docPayload),
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    };
+  }
+  if (ext === 'xlsx' || ext === 'xls') {
+    return {
+      buffer: buildValidXlsxBuffer({ title: name, uploadedBy, createdAt }),
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    };
+  }
+  if (ext === 'png' || ext === 'jpg' || ext === 'jpeg' || ext === 'webp' || ext === 'gif') {
+    return { buffer: buildValidPngBuffer(), mimeType: 'image/png' };
+  }
+  if (ext === 'zip') {
+    const md = buildMarkdownDocument(docPayload);
+    return {
+      buffer: buildZip([{ name: `${cleanTitle}.md`, data: md }]),
+      mimeType: 'application/zip'
+    };
+  }
+  const text = buildMarkdownDocument(docPayload);
+  return { buffer: Buffer.from(text, 'utf8'), mimeType: file.mime_type || 'text/plain; charset=utf-8' };
+}
+
+/* ==========================================================================
+   Zero-Dependency OpenXML (.docx, .xlsx, .pptx) & .zip Reader Preview HTML
+   ========================================================================== */
+
+function readZipEntries(buf) {
+  const entries = new Map();
+  if (!Buffer.isBuffer(buf) || buf.length < 30) return entries;
+  let offset = 0;
+  while (offset + 30 <= buf.length) {
+    const sig = buf.readUInt32LE(offset);
+    if (sig !== 0x04034b50) break;
+    const method = buf.readUInt16LE(offset + 8);
+    const compSize = buf.readUInt32LE(offset + 18);
+    const nameLen = buf.readUInt16LE(offset + 26);
+    const extraLen = buf.readUInt16LE(offset + 28);
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > buf.length) break;
+    const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString('utf8');
+    const rawSlice = buf.subarray(dataStart, dataEnd);
+    try {
+      if (method === 0) {
+        entries.set(name, rawSlice);
+      } else if (method === 8) {
+        entries.set(name, zlib.inflateRawSync(rawSlice));
+      }
+    } catch {}
+    offset = dataEnd;
+  }
+  return entries;
+}
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+export function renderOfficePreviewHtml(buf, ext, fileName = 'Document') {
+  const cleanExt = String(ext || '').toLowerCase();
+  const entries = readZipEntries(buf);
+  const safeTitle = xmlEsc(fileName);
+
+  if (cleanExt === 'docx' || cleanExt === 'doc') {
+    const docXml = entries.get('word/document.xml');
+    if (docXml) {
+      const xml = docXml.toString('utf8');
+      const paras = [];
+      const pRegex = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g;
+      let pm;
+      while ((pm = pRegex.exec(xml)) !== null) {
+        const pInner = pm[1];
+        const isHeading = /<w:pStyle[^>]*w:val="Heading/i.test(pInner);
+        const texts = [];
+        const tRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
+        let tm;
+        while ((tm = tRegex.exec(pInner)) !== null) {
+          texts.push(decodeXmlEntities(tm[1]));
+        }
+        const line = texts.join('').trim();
+        if (line) {
+          paras.push(isHeading ? `<h3>${xmlEsc(line)}</h3>` : `<p>${xmlEsc(line)}</p>`);
+        }
+      }
+      if (paras.length) {
+        return `<div class="file-reader-doc-html"><div class="file-reader-doc-badge">DOCX Document &bull; ${safeTitle}</div>${paras.join('\n')}</div>`;
+      }
+    }
+  }
+
+  if (cleanExt === 'xlsx' || cleanExt === 'xls') {
+    const sharedStrings = [];
+    const ssXml = entries.get('xl/sharedStrings.xml');
+    if (ssXml) {
+      const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+      let sm;
+      while ((sm = siRegex.exec(ssXml.toString('utf8'))) !== null) {
+        const parts = [];
+        const tRegex = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+        let tm;
+        while ((tm = tRegex.exec(sm[1])) !== null) parts.push(decodeXmlEntities(tm[1]));
+        sharedStrings.push(parts.join(''));
+      }
+    }
+    const sheetNames = [...entries.keys()].filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k)).sort();
+    if (sheetNames.length) {
+      const sheetXml = entries.get(sheetNames[0]).toString('utf8');
+      const rowsHtml = [];
+      const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+      let rm;
+      while ((rm = rowRegex.exec(sheetXml)) !== null && rowsHtml.length < 200) {
+        const cells = [];
+        const cellRegex = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+        let cm;
+        while ((cm = cellRegex.exec(rm[1])) !== null) {
+          const attrs = cm[1] || '';
+          const inner = cm[2] || '';
+          let val = '';
+          if (/\bt="inlineStr"/.test(attrs)) {
+            const tm = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(inner);
+            val = tm ? decodeXmlEntities(tm[1]) : '';
+          } else if (/\bt="s"/.test(attrs)) {
+            const vm = /<v>(\d+)<\/v>/.exec(inner);
+            val = vm ? (sharedStrings[Number(vm[1])] || '') : '';
+          } else {
+            const vm = /<v>([\s\S]*?)<\/v>/.exec(inner);
+            val = vm ? decodeXmlEntities(vm[1]) : '';
+          }
+          cells.push(`<td>${xmlEsc(val)}</td>`);
+        }
+        if (cells.some((c) => c !== '<td></td>')) {
+          rowsHtml.push(`<tr>${cells.join('')}</tr>`);
+        }
+      }
+      if (rowsHtml.length) {
+        return `<div class="file-reader-doc-html"><div class="file-reader-doc-badge">XLSX Spreadsheet &bull; ${safeTitle}</div><div style="overflow-x:auto;"><table class="file-reader-sheet-table">${rowsHtml.join('')}</table></div></div>`;
+      }
+    }
+  }
+
+  if (cleanExt === 'pptx' || cleanExt === 'ppt') {
+    const slideNames = [...entries.keys()]
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    if (slideNames.length) {
+      const slidesHtml = slideNames.map((sname, idx) => {
+        const xml = entries.get(sname).toString('utf8');
+        const lines = [];
+        const pRegex = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
+        let pm;
+        while ((pm = pRegex.exec(xml)) !== null) {
+          const parts = [];
+          const tRegex = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g;
+          let tm;
+          while ((tm = tRegex.exec(pm[1])) !== null) parts.push(decodeXmlEntities(tm[1]));
+          const txt = parts.join('').trim();
+          if (txt) lines.push(txt);
+        }
+        const heading = lines[0] ? `<h4>Slide ${idx + 1}: ${xmlEsc(lines[0])}</h4>` : `<h4>Slide ${idx + 1}</h4>`;
+        const body = lines.slice(1).map((l) => `<p>${xmlEsc(l)}</p>`).join('');
+        return `<section class="file-reader-slide-card">${heading}${body}</section>`;
+      });
+      return `<div class="file-reader-doc-html"><div class="file-reader-doc-badge">PPTX Presentation (${slideNames.length} slide${slideNames.length === 1 ? '' : 's'}) &bull; ${safeTitle}</div>${slidesHtml.join('\n')}</div>`;
+    }
+  }
+
+  if (entries.size > 0) {
+    const listItems = [...entries.entries()]
+      .slice(0, 100)
+      .map(([name, b]) => `<li><code>${xmlEsc(name)}</code> (${b.length} bytes)</li>`)
+      .join('');
+    return `<div class="file-reader-doc-html"><div class="file-reader-doc-badge">Archive Contents &bull; ${safeTitle}</div><ul>${listItems}</ul></div>`;
+  }
+
+  return `<div class="file-reader-doc-html"><div class="file-reader-doc-badge">${safeTitle}</div><p>Document loaded (${buf.length} bytes). Click <strong>Download</strong> above to open in your desktop app.</p></div>`;
+}

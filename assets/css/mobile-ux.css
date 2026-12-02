@@ -85,9 +85,14 @@ input, textarea, select, [contenteditable="true"], .quote-sheet p, .lf-sheet {
   }
 }
 
-/* Hide persistent mobile bottom chrome while virtual keyboard is open */
+/* Hide persistent mobile bottom chrome while virtual keyboard is open,
+   and on the fullscreen canvas app (/app/) where the canvas owns its own
+   bottom tool dock, undo/redo bar, and zoom/fit controls. */
 body.qf-kb-open .qf-mob-nav,
-body.qf-kb-open .qf-mob-fab {
+body.qf-kb-open .qf-mob-fab,
+body.quantalflow-app-body .qf-mob-nav,
+body.quantalflow-app-body .qf-mob-fab,
+body.quantalflow-app-body .qf-mob-reset-zoom {
   display: none !important;
 }
 

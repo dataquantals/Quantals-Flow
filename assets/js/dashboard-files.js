@@ -363,6 +363,12 @@
               return;
             }
             if (raw && raw.id) readFile(raw.id);
+          },
+          onItemDragStart: function (raw) {
+            if (raw && raw.id) draggedFileId = String(raw.id);
+          },
+          onItemDragEnd: function () {
+            draggedFileId = null;
           }
         })));
       }
@@ -415,8 +421,7 @@
 
     var viewId = state.viewFolderId;
     var isGrid = state.viewMode === 'grid';
-    var direct = filesInFolder(viewId);
-    var files = sortFiles(viewId && direct.length === 0 ? filesInFolderTree(viewId) : direct);
+    var files = sortFiles(filesInFolder(viewId));
     var kids = childFolders(viewId);
 
     var btnGrid = $('btn-files-view-grid');
@@ -610,6 +615,61 @@
     var ext = fileExtension(file.name);
 
     if (STORAGE_BACKED_EXTENSIONS.indexOf(ext) !== -1) {
+      report(0.05, 'Requesting secure vault upload URL…');
+      try {
+        var vaultTicketRes = await fetch('/api/files/vault-upload-url', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        var vaultTicket = await vaultTicketRes.json().catch(function () { return null; });
+        if (vaultTicketRes.ok && vaultTicket && vaultTicket.uploadUrl) {
+          report(0.12, 'Uploading to Cloud Vault…');
+          var storageRes = await new Promise(function (resolve, reject) {
+            var xhr = new XMLHttpRequest();
+            xhr.open('POST', vaultTicket.uploadUrl, true);
+            xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+            xhr.responseType = 'json';
+            xhr.upload.onprogress = function (e) {
+              if (e.lengthComputable && e.total && typeof onProgress === 'function') {
+                onProgress(0.12 + (e.loaded / e.total) * 0.78, 'Uploading ' + Math.round((e.loaded / e.total) * 100) + '%');
+              }
+            };
+            xhr.onerror = function () { reject(new Error('Cloud vault upload interrupted.')); };
+            xhr.onload = function () {
+              var p = xhr.response;
+              if (!p || typeof p !== 'object') {
+                try { p = JSON.parse(xhr.responseText || 'null'); } catch (e2) { p = null; }
+              }
+              if (xhr.status >= 200 && xhr.status < 300 && p && p.storageId) resolve(p);
+              else reject(new Error('Cloud vault upload failed (' + xhr.status + ')'));
+            };
+            xhr.send(file);
+          });
+          report(0.94, 'Saving file details…');
+          var saveVaultRes = await fetch('/api/files/save', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              storageId: storageRes.storageId,
+              name: file.name,
+              type: file.type || 'application/octet-stream',
+              size: file.size,
+              folderId: folderId || null
+            })
+          });
+          var savedVault = await saveVaultRes.json().catch(function () { return null; });
+          if (saveVaultRes.ok && savedVault && savedVault.success) {
+            report(1, 'Uploaded');
+            return savedVault;
+          }
+        }
+      } catch (vaultErr) {
+        /* Fall back to base64 JSON upload below when offline or in local test mode */
+      }
+
       report(0.1, 'Preparing upload…');
       var base64 = await readFileAsBase64(file);
       report(0.5, 'Uploading…');
@@ -889,6 +949,12 @@
     if (!file || (file.folderId || null) === dest) return;
     var prevFolderId = file.folderId || null;
     var beforeFiles = state.files.slice();
+    if (state.selectedFileId === fileId) state.selectedFileId = null;
+    if (state.fileOrder && Object.prototype.hasOwnProperty.call(state.fileOrder, fileId)) {
+      var nextOrder = Object.assign({}, state.fileOrder);
+      delete nextOrder[fileId];
+      state.fileOrder = nextOrder;
+    }
     persistFilesCache(state.files.map(function (f) {
       return f.id === fileId ? Object.assign({}, f, { folderId: dest }) : f;
     }));
@@ -943,8 +1009,11 @@
     var file = state.files.find(function (f) { return f.id === fileId; });
     var name = (file && file.name) || 'download';
     try {
-      var res = await fetch('/api/files/' + encodeURIComponent(fileId) + '/content', { credentials: 'same-origin', cache: 'no-store' });
-      if (!res.ok) throw new Error('Download failed');
+      var res = await fetch('/api/files/' + encodeURIComponent(fileId) + '/content?download=1', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) {
+        var errJson = await res.json().catch(function () { return null; });
+        throw new Error((errJson && errJson.error) || ('HTTP ' + res.status));
+      }
       var blob = await res.blob();
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -955,7 +1024,7 @@
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
     } catch (err) {
-      showAlert('Could not download "' + name + '".', 'error');
+      showAlert('Could not download "' + name + '"' + (err && err.message ? ': ' + err.message : '.'), 'error');
     }
   }
 
@@ -1002,19 +1071,28 @@
     modal.style.display = 'flex';
 
     try {
+      var ext = fileExtension(name);
+      var officeExts = ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip'];
+      if (officeExts.indexOf(ext) !== -1) {
+        var htmlRes = await fetch('/api/files/' + encodeURIComponent(fileId) + '/content?preview=html', { credentials: 'same-origin', cache: 'no-store' });
+        if (!htmlRes.ok) throw new Error('HTTP ' + htmlRes.status);
+        body.innerHTML = await htmlRes.text();
+        return;
+      }
+
       var res = await fetch('/api/files/' + encodeURIComponent(fileId) + '/content', { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      var blob = await res.blob();
-      var ext = fileExtension(name);
+      var rawBlob = await res.blob();
 
       if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'].indexOf(ext) !== -1) {
-        readerState.objectUrl = URL.createObjectURL(blob);
+        var imgMime = ext === 'svg' ? 'image/svg+xml' : ('image/' + (ext === 'jpg' ? 'jpeg' : ext));
+        readerState.objectUrl = URL.createObjectURL(new Blob([rawBlob], { type: rawBlob.type || imgMime }));
         body.innerHTML = '<img class="file-reader-img" src="' + readerState.objectUrl + '" alt="' + escapeHtml(name) + '">';
       } else if (ext === 'pdf') {
-        readerState.objectUrl = URL.createObjectURL(blob);
+        readerState.objectUrl = URL.createObjectURL(new Blob([rawBlob], { type: 'application/pdf' }));
         body.innerHTML = '<iframe class="file-reader-pdf-frame" src="' + readerState.objectUrl + '" title="' + escapeHtml(name) + '"></iframe>';
       } else if (['txt', 'md', 'json', 'csv', 'log', 'rtf'].indexOf(ext) !== -1) {
-        var text = await blob.text();
+        var text = await rawBlob.text();
         var pre = document.createElement('pre');
         pre.className = 'file-reader-pre';
         pre.textContent = text;
@@ -1064,17 +1142,20 @@
     });
     ['dragenter', 'dragover'].forEach(function (evt) {
       dropzone.addEventListener(evt, function (e) {
+        if (draggedFileId) return;
         e.preventDefault();
         dropzone.classList.add('files-dropzone-active');
       });
     });
     ['dragleave', 'drop'].forEach(function (evt) {
       dropzone.addEventListener(evt, function (e) {
+        if (draggedFileId) return;
         e.preventDefault();
         dropzone.classList.remove('files-dropzone-active');
       });
     });
     dropzone.addEventListener('drop', function (e) {
+      if (draggedFileId) return;
       var dropped = e.dataTransfer && e.dataTransfer.files;
       if (dropped && dropped.length) handleFilesSelected(dropped);
     });
@@ -1166,7 +1247,35 @@
 
     function fileShareUrl(file) {
       if (!file) return '';
-      return file.url || file.secureUrl || file.secure_url || file.downloadUrl || file.download_url || '';
+      var direct = file.shareUrl || file.url || file.secureUrl || file.secure_url || file.downloadUrl || file.download_url || '';
+      if (direct) return direct;
+      if (file.id) {
+        return window.location.origin + '/api/files/' + encodeURIComponent(file.id) + '/content';
+      }
+      return '';
+    }
+
+    async function ensureSignedShareUrl(file) {
+      if (!file || !file.id) return '';
+      if (file.shareUrl) return file.shareUrl;
+      if (file.url && /^https?:\/\//i.test(file.url) && !/\.convex\.cloud\//i.test(file.url)) {
+        return file.url;
+      }
+      try {
+        var res = await fetch('/api/files/' + encodeURIComponent(file.id) + '/share', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        var data = await res.json().catch(function () { return null; });
+        if (res.ok && data && data.url) {
+          file.shareUrl = data.url;
+          if (shareTarget && shareTarget.id === file.id) shareTarget.url = data.url;
+          return data.url;
+        }
+      } catch (e) {}
+      return fileShareUrl(file);
     }
 
     function showShareMenu(x, y, fileId) {
@@ -1174,11 +1283,8 @@
       var file = state.files.find(function (f) { return f.id === fileId; });
       if (!file) return;
       var url = fileShareUrl(file);
-      if (!url) {
-        showAlert('This file does not have a shareable link yet.', 'error');
-        return;
-      }
-      shareTarget = { id: fileId, name: file.name || 'File', url: url };
+      shareTarget = { id: fileId, name: file.name || 'File', url: url, file: file };
+      ensureSignedShareUrl(file);
       hideContextMenu();
 
       var nativeBtn = shareMenu.querySelector('[data-share-action="native"]');
@@ -1217,11 +1323,15 @@
 
     async function openShare(action) {
       var target = shareTarget;
-      if (!target || !target.url) { hideShareMenu(); return; }
+      if (!target) { hideShareMenu(); return; }
       var name = target.name || 'File';
-      var url = target.url;
-      var text = 'Shared file: ' + name;
       hideShareMenu();
+      var url = target.file ? await ensureSignedShareUrl(target.file) : target.url;
+      if (!url) {
+        showAlert('Could not generate share link.', 'error');
+        return;
+      }
+      var text = 'Shared file: ' + name;
 
       if (action === 'whatsapp') {
         var wa = 'https://wa.me/?text=' + encodeURIComponent(text + '\n' + url);
@@ -1335,6 +1445,24 @@
       }
     });
 
+    function resolveDraggedFileId(e) {
+      if (draggedFileId) return draggedFileId;
+      if (e && e.dataTransfer) {
+        var custom = e.dataTransfer.getData('application/x-qf-file');
+        if (custom) return custom;
+        var plain = e.dataTransfer.getData('text/plain');
+        if (plain && state.files.some(function (f) { return f.id === plain; })) return plain;
+      }
+      return null;
+    }
+
+    function hasDraggedFile(e) {
+      if (draggedFileId) return true;
+      var types = e && e.dataTransfer && e.dataTransfer.types;
+      if (!types) return false;
+      return Array.prototype.indexOf.call(types, 'application/x-qf-file') !== -1;
+    }
+
     if (breadcrumb) {
       breadcrumb.addEventListener('click', function (e) {
         var crumb = e.target.closest('[data-crumb]');
@@ -1342,8 +1470,9 @@
       });
       breadcrumb.addEventListener('dragover', function (e) {
         var crumb = e.target.closest('[data-crumb]');
-        if (!crumb || !draggedFileId) return;
+        if (!crumb || !hasDraggedFile(e)) return;
         e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
         crumb.classList.add('is-drop-target');
       });
       breadcrumb.addEventListener('dragleave', function (e) {
@@ -1355,7 +1484,7 @@
         if (!crumb) return;
         e.preventDefault();
         crumb.classList.remove('is-drop-target');
-        var id = draggedFileId;
+        var id = resolveDraggedFileId(e);
         draggedFileId = null;
         if (id) moveFileTo(id, crumb.getAttribute('data-crumb') || null);
       });
@@ -1369,6 +1498,7 @@
         var id = card && card.getAttribute('data-folder-id');
         if (!id || sheet) return;
         if (!btn) { setFilesView(id); return; }
+        e.stopPropagation();
         var action = btn.getAttribute('data-folder-action');
         if (action === 'rename') {
           var folder = folderById(id);
@@ -1395,8 +1525,9 @@
       });
       foldersWrap.addEventListener('dragover', function (e) {
         var card = e.target.closest('[data-folder-id]');
-        if (!card || !draggedFileId) return;
+        if (!card || !hasDraggedFile(e)) return;
         e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
         card.classList.add('is-drop-target');
         var shell = card.querySelector('.f3d');
         if (shell) shell.classList.add('is-drop');
@@ -1415,7 +1546,7 @@
         card.classList.remove('is-drop-target');
         var shell = card.querySelector('.f3d');
         if (shell) shell.classList.remove('is-drop');
-        var id = draggedFileId;
+        var id = resolveDraggedFileId(e);
         draggedFileId = null;
         var target = card.getAttribute('data-folder-id');
         if (id && target) moveFileTo(id, target);
@@ -1426,6 +1557,7 @@
       listEl.addEventListener('click', function (e) {
         var btn = e.target.closest('[data-files-action]');
         if (btn) {
+          e.stopPropagation();
           var fileId = btn.getAttribute('data-file-id');
           var action = btn.getAttribute('data-files-action');
           if (action === 'share') shareFile(fileId, btn);
@@ -1467,6 +1599,7 @@
         row.classList.add('files-row-dragging');
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('application/x-qf-file', draggedFileId);
           e.dataTransfer.setData('text/plain', draggedFileId);
         }
       });
@@ -1478,7 +1611,7 @@
       });
       listEl.addEventListener('dragover', function (e) {
         var row = e.target.closest('.files-row[data-file-id]');
-        if (!row || !draggedFileId || row.getAttribute('data-file-id') === draggedFileId) return;
+        if (!row || !hasDraggedFile(e) || row.getAttribute('data-file-id') === draggedFileId) return;
         e.preventDefault();
         row.classList.add('files-row-drop-target');
       });
@@ -1491,7 +1624,7 @@
         if (!row) return;
         e.preventDefault();
         row.classList.remove('files-row-drop-target');
-        var id = draggedFileId;
+        var id = resolveDraggedFileId(e);
         draggedFileId = null;
         if (id) reorderFiles(id, row.getAttribute('data-file-id'));
       });
@@ -1515,6 +1648,7 @@
       tableBody.addEventListener('click', function (e) {
         var btn = e.target.closest('button');
         if (btn) {
+          e.stopPropagation();
           var fAct = btn.getAttribute('data-folder-action');
           if (fAct) {
             var fRow = btn.closest('[data-folder-id]');
@@ -1572,6 +1706,57 @@
           var id = fileRow.getAttribute('data-file-id');
           state.selectedFileId = id;
           showContextMenu(e.clientX, e.clientY, { type: 'file', id: id });
+        }
+      });
+      tableBody.addEventListener('dragstart', function (e) {
+        var fileRow = e.target.closest('.files-file-row[data-file-id]');
+        if (!fileRow) return;
+        draggedFileId = fileRow.getAttribute('data-file-id');
+        fileRow.classList.add('files-row-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('application/x-qf-file', draggedFileId);
+          e.dataTransfer.setData('text/plain', draggedFileId);
+        }
+      });
+      tableBody.addEventListener('dragend', function () {
+        draggedFileId = null;
+        tableBody.querySelectorAll('.files-row-dragging').forEach(function (r) {
+          r.classList.remove('files-row-dragging');
+        });
+      });
+      tableBody.addEventListener('dragover', function (e) {
+        if (!hasDraggedFile(e)) return;
+        var folderRow = e.target.closest('.files-folder-row[data-folder-id]');
+        var fileRow = e.target.closest('.files-file-row[data-file-id]');
+        if (folderRow) {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+          folderRow.classList.add('is-drop-target');
+        } else if (fileRow && fileRow.getAttribute('data-file-id') !== draggedFileId) {
+          e.preventDefault();
+          fileRow.classList.add('files-row-drop-target');
+        }
+      });
+      tableBody.addEventListener('dragleave', function (e) {
+        var folderRow = e.target.closest('.files-folder-row[data-folder-id]');
+        var fileRow = e.target.closest('.files-file-row[data-file-id]');
+        if (folderRow) folderRow.classList.remove('is-drop-target');
+        if (fileRow) fileRow.classList.remove('files-row-drop-target');
+      });
+      tableBody.addEventListener('drop', function (e) {
+        var folderRow = e.target.closest('.files-folder-row[data-folder-id]');
+        var fileRow = e.target.closest('.files-file-row[data-file-id]');
+        var id = resolveDraggedFileId(e);
+        draggedFileId = null;
+        if (folderRow) {
+          e.preventDefault();
+          folderRow.classList.remove('is-drop-target');
+          if (id) moveFileTo(id, folderRow.getAttribute('data-folder-id'));
+        } else if (fileRow) {
+          e.preventDefault();
+          fileRow.classList.remove('files-row-drop-target');
+          if (id) reorderFiles(id, fileRow.getAttribute('data-file-id'));
         }
       });
     }

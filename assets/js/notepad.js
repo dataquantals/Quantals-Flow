@@ -200,9 +200,19 @@
   // Notes persistence
   // ==================================================
 
+  function scopedStorageKey() {
+    try {
+      const uid = (window.__qfUser && (window.__qfUser.email || window.__qfUser.id)) ||
+        window.localStorage.getItem('quantalflow_current_user_id') || '';
+      return uid ? (STORAGE_KEY + '_' + String(uid)) : STORAGE_KEY;
+    } catch (err) {
+      return STORAGE_KEY;
+    }
+  }
+
   function loadNotes() {
     try {
-      const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]');
+      const raw = JSON.parse(window.localStorage.getItem(scopedStorageKey()) || '[]');
       return Array.isArray(raw) ? raw : [];
     } catch (err) {
       return [];
@@ -211,7 +221,7 @@
 
   function persistNotes() {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+      window.localStorage.setItem(scopedStorageKey(), JSON.stringify(notes));
     } catch (err) {
       console.warn('[Note Pad] Could not save notes:', err.message);
     }
@@ -404,7 +414,7 @@
         updateSaveStatus('Synced to cloud', 'synced');
       })
       .catch((err) => {
-        console.warn('[Note Pad] Cloud sync failed:', err.message);
+        console.error('[Note Pad] Cloud sync failed:', err.message);
         showAlert('Could not sync. Your note is kept on this device.', 'error');
       });
   }
@@ -426,18 +436,14 @@
   async function loadFromCloud() {
     if (!window.ConvexNotes || typeof window.ConvexNotes.load !== 'function') return;
     if (window.ConvexNotes.isAvailable && !window.ConvexNotes.isAvailable()) return;
-    if (cloudLoadInFlight || cloudLoaded) return;
+    if (cloudLoadInFlight) return;
     cloudLoadInFlight = true;
     try {
       const remote = await window.ConvexNotes.load();
       if (remote === null) return; // Convex unreachable; keep the local cache
       cloudLoaded = true;
-      if (remote.length === 0 && hasNonEmptyLocalNotes()) {
-        // Server has no notes yet: push the local cache up instead of wiping it.
-        syncToCloud();
-        return;
-      }
-      if (!localDirty && remote.length > 0) {
+      if (!localDirty && Array.isArray(remote)) {
+        // Convex is the single source of truth across devices
         notes = remote;
         if (!activeNoteId || !notes.some((n) => n.id === activeNoteId)) {
           activeNoteId = notes.length ? notes[0].id : null;
@@ -447,9 +453,11 @@
         renderNotesList();
         renderEditor();
         setMode(mode);
+      } else if (localDirty) {
+        syncToCloud();
       }
     } catch (err) {
-      console.warn('[Note Pad] Cloud load failed:', err.message);
+      console.error('[Note Pad] Cloud load failed:', err.message);
     } finally {
       cloudLoadInFlight = false;
     }

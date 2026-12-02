@@ -42,6 +42,7 @@ const SITE = 'https://quantalflow.com';
  */
 const ASSETS = [
   '/assets/css/styles.css',
+  '/assets/css/home.css',
   '/assets/css/pages.css',
   '/assets/css/folder.css',
   '/assets/css/notepad.css',
@@ -59,6 +60,7 @@ const ASSETS = [
   '/assets/css/templates.css',
   '/assets/css/mobile-ux.css',
   '/assets/js/save-state.js',
+  '/assets/js/optimistic-ui.js',
   '/assets/js/qf-dialog.js',
   '/assets/js/mobile-ux.js',
   '/assets/js/main.js',
@@ -100,6 +102,15 @@ const ASSETS = [
   '/assets/js/clerk-auth-bridge.js',
   '/assets/js/dash-shell.js',
   '/assets/img/logo.png',
+  '/assets/img/hero-header.jpg',
+  '/assets/img/hero-board.gif',
+  '/assets/img/mcp-demo.gif',
+  '/assets/img/workflow-step-1.gif',
+  '/assets/img/workflow-step-2.gif',
+  '/assets/img/workflow-step-3.gif',
+  '/assets/img/workflow-step-4.gif',
+  '/assets/img/workflow-step-5.gif',
+  '/assets/video/hero-bg.mp4',
   '/assets/img/quotation-logo.jpg',
   '/assets/img/paid-stamp.png',
   '/assets/img/favicon.ico',
@@ -147,6 +158,50 @@ function applyActiveNav(html, nav) {
   );
 }
 
+/**
+ * Resolve `<!-- MEDIA_SLOT src="/assets/img/..." alt="..." label="[REPLACE: ...]" -->`
+ * markers at build time. When the real file exists on disk, emit a real <img> (or
+ * muted looping <video> for .mp4). When missing, emit a neutral gray placeholder
+ * with zero 404 console errors.
+ */
+function resolveMediaSlots(html) {
+  return html.replace(
+    /<!--\s*MEDIA_SLOT\s+src="([^"]+)"\s+alt="([^"]*)"\s+label="([^"]*)"(?:\s+ratio="([^"]*)")?\s*-->/g,
+    (_match, src, alt, label, ratio) => {
+      const rel = src.replace(/^\//, '');
+      const abs = path.join(root, rel);
+      const ratioClass = ratio ? ` qf-shot--${ratio}` : '';
+      if (fs.existsSync(abs)) {
+        if (src.endsWith('.mp4')) {
+          const webmSrc = src.replace(/\.mp4$/, '.webm');
+          const hasWebm = fs.existsSync(path.join(root, webmSrc.replace(/^\//, '')));
+          const poster = '/assets/img/hero-board.png';
+          const posterAttr = fs.existsSync(path.join(root, poster.replace(/^\//, ''))) ? ` poster="${poster}"` : '';
+          return (
+            `<div class="qf-shot${ratioClass}">` +
+              `<video class="qf-shot__media" muted loop playsinline controls preload="metadata"${posterAttr} aria-label="${alt}">` +
+                (hasWebm ? `<source src="${webmSrc}" type="video/webm" />` : '') +
+                `<source src="${src}" type="video/mp4" />` +
+              `</video>` +
+            `</div>`
+          );
+        }
+        return (
+          `<div class="qf-shot${ratioClass}">` +
+            `<img class="qf-shot__media" src="${src}" alt="${alt}" loading="lazy" />` +
+          `</div>`
+        );
+      }
+      return (
+        `<div class="qf-shot qf-shot--placeholder${ratioClass}" role="img" aria-label="${alt}" data-expected-src="${src}">` +
+          `<span class="qf-shot__label">${label}</span>` +
+          `<code class="qf-shot__path">${src}</code>` +
+        `</div>`
+      );
+    }
+  );
+}
+
 function render(page) {
   const { meta, body } = parseFrontMatter(read(path.join(pagesDir, page)));
   const route = meta.route || '/';
@@ -154,6 +209,7 @@ function render(page) {
 
   if (layout === 'raw') {
     let rawHtml = body.trimStart();
+    rawHtml = resolveMediaSlots(rawHtml);
     rawHtml = rawHtml
       .replace(/\{\{TITLE\}\}/g, meta.title || 'QuantalFlow')
       .replace(/\{\{DESCRIPTION\}\}/g, meta.description || '')

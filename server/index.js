@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { purgeExpiredSessions } from './db.js';
+import { runBackgroundBackupMaintenance } from './backup-engine.js';
 import { getSessionUser, getSessionUserWithConvexFallback, extractSessionToken } from './auth.js';
 import { createApi } from './routes.js';
 import { DASHBOARD_CHILD_MODULES } from '../shared/routes.manifest.js';
@@ -30,12 +31,20 @@ const DASHBOARD_CHILD_PAGES = Object.fromEntries(
   DASHBOARD_CHILD_MODULES.map((m) => [m.childKey, path.join(config.root, ...m.sourceFile.split('/'))])
 );
 
-// Sweep expired sessions hourly so the table does not grow without bound.
+// Sweep expired sessions hourly & run backup maintenance (retries, stalled recovery, schedules).
 if (!process.env.VERCEL) {
   setInterval(() => {
     purgeExpiredSessions();
     limiter.prune();
   }, 1000 * 60 * 60).unref();
+
+  if (!config.isTest) {
+    setInterval(() => {
+      runBackgroundBackupMaintenance().catch((err) => {
+        console.warn('[backup] maintenance tick failed:', err.message);
+      });
+    }, 1000 * 60 * 5).unref();
+  }
 }
 
 /** Reject cross-site state-changing requests. */
@@ -143,6 +152,32 @@ export async function handleApi(req, res) {
   if (pathname === '/api/admin/users' && req.method === 'GET') return api.adminUsers(req, res);
   if (pathname === '/api/admin/system-stats' && req.method === 'GET') return api.adminSystemStats(req, res);
 
+  /* ---- Admin Backup, Disaster Recovery & Restore API ---- */
+  if (pathname === '/api/admin/backups/overview' && req.method === 'GET') return api.adminBackupsOverviewApi(req, res);
+  if (pathname === '/api/admin/backups/history' && req.method === 'GET') return api.adminBackupsHistoryApi(req, res);
+  if (pathname === '/api/admin/backups/snapshots' && req.method === 'GET') return api.adminBackupsSnapshotsApi(req, res);
+  if (pathname === '/api/admin/backups/restores' && req.method === 'GET') return api.adminBackupsRestoresApi(req, res);
+  if (pathname === '/api/admin/backups/logs' && req.method === 'GET') return api.adminBackupsLogsApi(req, res);
+  if (pathname === '/api/admin/backups/config' && req.method === 'GET') return api.adminBackupsGetConfigApi(req, res);
+  if (pathname === '/api/admin/backups/config' && (req.method === 'PUT' || req.method === 'PATCH')) return api.adminBackupsSaveConfigApi(req, res);
+  if (pathname === '/api/admin/backups/run' && req.method === 'POST') return api.adminBackupsRunApi(req, res);
+  if (pathname === '/api/admin/backups/scheduled' && req.method === 'POST') return api.adminBackupsScheduledApi(req, res);
+  if (pathname === '/api/admin/backups/retention' && req.method === 'POST') return api.adminBackupsRetentionApi(req, res);
+  if (pathname === '/api/admin/backups/restore/preview' && req.method === 'POST') return api.adminBackupsRestorePreviewApi(req, res);
+  if (pathname === '/api/admin/backups/restore/execute' && req.method === 'POST') return api.adminBackupsRestoreExecuteApi(req, res);
+
+  const backupJobRetryMatch = pathname.match(/^\/api\/admin\/backups\/jobs\/([^/]+)\/retry$/);
+  if (backupJobRetryMatch && req.method === 'POST') {
+    return api.adminBackupsRetryJobApi(req, res, decodeURIComponent(backupJobRetryMatch[1]));
+  }
+  const backupActionMatch = pathname.match(/^\/api\/admin\/backups\/([^/]+)\/(verify|download)$/);
+  if (backupActionMatch) {
+    const backupId = decodeURIComponent(backupActionMatch[1]);
+    const action = backupActionMatch[2];
+    if (action === 'verify' && req.method === 'POST') return api.adminBackupsVerifyApi(req, res, backupId);
+    if (action === 'download' && req.method === 'GET') return api.adminBackupsDownloadApi(req, res, backupId);
+  }
+
   if (pathname === '/api/workspace/members' && req.method === 'GET') return api.listWorkspaceMembersApi(req, res);
   if (pathname === '/api/workspace/invitations' && req.method === 'POST') return api.inviteWorkspaceMembersApi(req, res);
   const wsMemberMatch = pathname.match(/^\/api\/workspace\/members\/([^/]+)$/);
@@ -192,6 +227,7 @@ export async function handleApi(req, res) {
   if (pathname === '/api/files' && req.method === 'POST') return api.saveFileApi(req, res);
   if (pathname === '/api/files/save' && req.method === 'POST') return api.saveFileApi(req, res);
   if (pathname === '/api/files/upload' && req.method === 'POST') return api.uploadFileApi(req, res);
+  if (pathname === '/api/files/vault-upload-url' && req.method === 'POST') return api.vaultUploadUrlApi(req, res);
   if (pathname === '/api/files/signature' && req.method === 'POST') return api.fileSignatureApi(req, res);
   if (pathname === '/api/files/order' && req.method === 'GET') return api.getFileOrderApi(req, res);
   if (pathname === '/api/files/order' && req.method === 'PUT') return api.saveFileOrderApi(req, res);
@@ -229,16 +265,32 @@ export async function handleApi(req, res) {
   if (pathname === '/api/orgs' && req.method === 'POST') return api.createOrgApi(req, res);
   if (pathname === '/api/orgs/switch' && req.method === 'POST') return api.switchOrgApi(req, res);
   if (pathname === '/api/orgs/current' && req.method === 'PATCH') return api.updateCurrentOrgApi(req, res);
+  if (pathname === '/api/orgs/current/people-state' && req.method === 'PATCH') return api.updatePeopleStateApi(req, res);
   if (pathname === '/api/orgs/current' && req.method === 'DELETE') return api.deleteCurrentOrgApi(req, res);
   if (pathname === '/api/orgs/current/directory' && req.method === 'GET') return api.getOrgDirectoryApi(req, res);
   if (pathname === '/api/orgs/current/experts' && req.method === 'GET') return api.searchOrgExpertsApi(req, res);
   if (pathname === '/api/orgs/current/departments' && req.method === 'POST') return api.createOrgDepartmentApi(req, res);
   const orgDeptMatch = pathname.match(/^\/api\/orgs\/current\/departments\/([^/]+)$/);
-  if (orgDeptMatch && req.method === 'DELETE') return api.deleteOrgDepartmentApi(req, res, decodeURIComponent(orgDeptMatch[1]));
+  if (orgDeptMatch) {
+    const did = decodeURIComponent(orgDeptMatch[1]);
+    if (req.method === 'PATCH') return api.updateOrgDepartmentApi(req, res, did);
+    if (req.method === 'DELETE') return api.deleteOrgDepartmentApi(req, res, did);
+  }
   if (pathname === '/api/orgs/current/teams' && req.method === 'POST') return api.createOrgTeamApi(req, res);
   const orgTeamMatch = pathname.match(/^\/api\/orgs\/current\/teams\/([^/]+)$/);
-  if (orgTeamMatch && req.method === 'DELETE') return api.deleteOrgTeamApi(req, res, decodeURIComponent(orgTeamMatch[1]));
+  if (orgTeamMatch) {
+    const tid = decodeURIComponent(orgTeamMatch[1]);
+    if (req.method === 'PATCH') return api.updateOrgTeamApi(req, res, tid);
+    if (req.method === 'DELETE') return api.deleteOrgTeamApi(req, res, tid);
+  }
   if (pathname === '/api/orgs/current/invitations' && req.method === 'POST') return api.createOrgInvitationApi(req, res);
+  const orgInvMatch = pathname.match(/^\/api\/orgs\/current\/invitations\/([^/]+)$/);
+  if (orgInvMatch) {
+    const iid = decodeURIComponent(orgInvMatch[1]);
+    if (req.method === 'PATCH') return api.renewOrgInvitationApi(req, res, iid);
+    if (req.method === 'DELETE') return api.revokeOrgInvitationApi(req, res, iid);
+  }
+  if (pathname === '/api/orgs/current/members' && req.method === 'POST') return api.addOrgMemberDirectApi(req, res);
   const orgMemMatch = pathname.match(/^\/api\/orgs\/current\/members\/([^/]+)$/);
   if (orgMemMatch) {
     const uid = decodeURIComponent(orgMemMatch[1]);
@@ -270,13 +322,14 @@ export async function handleApi(req, res) {
     return api.savePreferencesApi(req, res);
   }
 
-  const fileActionMatch = pathname.match(/^\/api\/files\/([^/]+)\/(content|move|delete)$/);
+  const fileActionMatch = pathname.match(/^\/api\/files\/([^/]+)\/(content|move|delete|share)$/);
   if (fileActionMatch) {
     const fileId = decodeURIComponent(fileActionMatch[1]);
     const action = fileActionMatch[2];
     if (action === 'content' && req.method === 'GET') return api.getFileContentApi(req, res, fileId);
     if (action === 'move' && req.method === 'POST') return api.moveFileApi(req, res, fileId);
     if (action === 'delete' && req.method === 'POST') return api.deleteFileApi(req, res, fileId);
+    if (action === 'share' && req.method === 'POST') return api.shareFileLinkApi(req, res, fileId);
   }
 
   const fileMatch = pathname.match(/^\/api\/files\/([^/]+)$/);
@@ -331,6 +384,12 @@ const server = http.createServer(async (req, res) => {
         });
         return res.end();
       }
+      // Admin-only route gate for Backup & Recovery dashboard
+      if (pathname === '/dashboard/backups' || pathname.startsWith('/dashboard/backups/') || pathname === '/backups' || pathname.startsWith('/backups/')) {
+        if (user.role !== 'owner' && user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Forbidden. Administrator privileges required.' });
+        }
+      }
     }
 
     // ---------- Static ----------
@@ -350,12 +409,13 @@ const server = http.createServer(async (req, res) => {
     // Never serve the database or server/build source through the static handler.
     const blocked = [
       config.dataDir,
+      config.backup?.dir,
       path.join(config.root, 'server'),
       path.join(config.root, 'src'),
       path.join(config.root, 'shared'),
       path.join(config.root, 'convex'),
       path.join(config.root, '.clerk')
-    ];
+    ].filter(Boolean);
     if (blocked.some((dir) => target === dir || target.startsWith(dir + path.sep))) {
       return sendJson(res, 404, { error: 'Not found.' });
     }

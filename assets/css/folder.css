@@ -977,7 +977,8 @@
   display: none !important;
 }
 
-.apple-context-item {
+.apple-context-item,
+.apple-menu-item {
   width: 100%;
   display: flex;
   align-items: center;
@@ -995,33 +996,39 @@
   transition: background-color 100ms ease, color 100ms ease;
 }
 
-.apple-context-item:hover {
+.apple-context-item:hover,
+.apple-menu-item:hover {
   background: #E8A850;
   color: #2B1803;
 }
 
-.apple-context-item.is-danger {
+.apple-context-item.is-danger,
+.apple-menu-item.apple-menu-item-danger {
   color: #DC2626;
 }
 
-.apple-context-item.is-danger:hover {
+.apple-context-item.is-danger:hover,
+.apple-menu-item.apple-menu-item-danger:hover {
   background: #DC2626;
   color: #FFFFFF;
 }
 
-.apple-context-item-left {
+.apple-context-item-left,
+.apple-menu-item-content {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-.apple-context-kbd {
+.apple-context-kbd,
+.apple-menu-item-kbd {
   font-size: 11px;
   opacity: 0.65;
   font-family: inherit;
 }
 
-.apple-context-sep {
+.apple-context-sep,
+.apple-menu-divider {
   height: 1px;
   margin: 5px 6px;
   background: rgba(15, 23, 42, 0.08);
@@ -1886,6 +1893,47 @@
   border-radius: 8px;
   background: #fff;
 }
+.file-reader-doc-html {
+  background: #fff;
+  border-radius: 10px;
+  padding: 28px 32px;
+  color: #0f172a;
+  line-height: 1.65;
+  font-size: 14.5px;
+}
+.file-reader-doc-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 16px;
+}
+.file-reader-doc-html h3 { margin: 20px 0 8px; font-size: 18px; color: #0f172a; }
+.file-reader-doc-html p { margin: 0 0 12px; color: #334155; }
+.file-reader-sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.file-reader-sheet-table td {
+  border: 1px solid #e2e8f0;
+  padding: 8px 10px;
+}
+.file-reader-sheet-table tr:first-child td {
+  background: #f8fafc;
+  font-weight: 600;
+}
+.file-reader-slide-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin-bottom: 14px;
+  background: #f8fafc;
+}
+.file-reader-slide-card h4 { margin: 0 0 8px; font-size: 16px; color: #0f172a; }
 .file-reader-status {
   padding: 32px 12px;
   text-align: center;

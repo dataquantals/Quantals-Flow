@@ -198,13 +198,12 @@
     });
   }
 
-  // Handle Profile Info Update (PATCH /api/auth/me)
+  // Handle Profile Info Update (PATCH /api/auth/me) — Fault-tolerant Optimistic UI
   var infoForm = $('profile-info-form');
   if (infoForm) {
-    infoForm.addEventListener('submit', async function (e) {
+    infoForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var msgEl = $('prof-info-msg');
-      var submitBtn = $('prof-info-submit');
       setStatus(msgEl, '');
 
       var nameVal = ($('prof-name')?.value || '').trim();
@@ -218,42 +217,53 @@
         return;
       }
 
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Saving changes…';
-      }
+      var draft = { name: nameVal, title: titleVal, company: companyVal, bio: bioVal };
 
-      try {
-        var res = await fetch('/api/auth/me', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            name: nameVal,
-            title: titleVal,
-            company: companyVal,
-            bio: bioVal
-          })
-        });
-
-        var data = await res.json();
-        if (res.ok && data.user) {
-          renderUserData(data.user);
-          setStatus(msgEl, 'Profile updated successfully.', true);
+      window.QFOptimistic.run({
+        key: 'profile:info',
+        snapshot: function () {
+          return currentUser;
+        },
+        applyOptimistic: function () {
+          var nextUser = Object.assign({}, currentUser || {}, draft);
+          renderUserData(nextUser);
+          setStatus(msgEl, 'Profile changes saved.', true);
+        },
+        execute: function (signal) {
+          return window.QFOptimistic.fetchJson('/api/auth/me', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            signal: signal,
+            body: JSON.stringify(draft)
+          });
+        },
+        onCommit: function (data) {
+          if (data && data.user) {
+            renderUserData(data.user);
+          }
           setTimeout(function () {
             setStatus(msgEl, '');
-          }, 4000);
-        } else {
-          setStatus(msgEl, data.error || 'Failed to update profile.', false);
-        }
-      } catch (err) {
-        setStatus(msgEl, 'Network error. Please try again.', false);
-      } finally {
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Save Profile Changes';
-        }
-      }
+          }, 3500);
+        },
+        rollback: function (prevUser) {
+          if (prevUser) {
+            renderUserData(prevUser);
+          }
+          setStatus(msgEl, '');
+        },
+        restoreInput: function () {
+          if ($('prof-name')) $('prof-name').value = draft.name;
+          if ($('prof-title')) $('prof-title').value = draft.title;
+          if ($('prof-company')) $('prof-company').value = draft.company;
+          if ($('prof-bio')) {
+            $('prof-bio').value = draft.bio;
+            var bioCount = $('prof-bio-count');
+            if (bioCount) bioCount.textContent = draft.bio.length;
+          }
+          $('prof-name')?.focus();
+        },
+        errorMessage: "We couldn't save your profile updates right now. Your edits are still here — please check your connection and click Try again."
+      });
     });
   }
 
@@ -354,7 +364,7 @@
   }
 
   if (avatarInput) {
-    avatarInput.addEventListener('change', async function () {
+    avatarInput.addEventListener('change', function () {
       var file = avatarInput.files && avatarInput.files[0];
       if (!file) return;
 
@@ -374,51 +384,52 @@
         return;
       }
 
-      setAvatarStatus('Uploading photo…', true);
-      if (triggerBtn) {
-        triggerBtn.disabled = true;
-        triggerBtn.textContent = 'Uploading…';
-      }
+      var previewUrl = URL.createObjectURL(file);
+      avatarInput.value = '';
 
-      try {
-        var res = await fetch('/api/profile/avatar', {
-          method: 'POST',
-          headers: {
-            'Content-Type': file.type || 'image/png',
-            'X-File-Name': encodeURIComponent(file.name)
-          },
-          credentials: 'same-origin',
-          body: file
-        });
-
-        var data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Upload failed');
-        }
-
-        setAvatarStatus('Photo uploaded successfully and saved', true);
-        if (data.user) {
-          renderUserData(data.user);
-        } else if (data.avatarUrl) {
-          var av = $('profile-avatar-preview');
-          if (av) {
-            av.innerHTML = '<img src="' + data.avatarUrl + '" alt="Profile photo" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;" />';
+      window.QFOptimistic.run({
+        key: 'profile:avatar',
+        snapshot: function () {
+          return currentUser;
+        },
+        applyOptimistic: function () {
+          var nextUser = Object.assign({}, currentUser || {}, {
+            avatar_url: previewUrl,
+            avatarUrl: previewUrl
+          });
+          renderUserData(nextUser);
+          setAvatarStatus('Profile photo updated.', true);
+        },
+        execute: function (signal) {
+          return window.QFOptimistic.fetchJson('/api/profile/avatar', {
+            method: 'POST',
+            headers: {
+              'Content-Type': file.type || 'image/png',
+              'X-File-Name': encodeURIComponent(file.name)
+            },
+            signal: signal,
+            body: file
+          });
+        },
+        onCommit: function (data) {
+          URL.revokeObjectURL(previewUrl);
+          if (data && data.user) {
+            renderUserData(data.user);
+          } else if (data && data.avatarUrl) {
+            renderUserData(Object.assign({}, currentUser || {}, {
+              avatar_url: data.avatarUrl,
+              avatarUrl: data.avatarUrl
+            }));
           }
-          var headAv = $('prof-header-initial');
-          if (headAv) {
-            headAv.innerHTML = '<img src="' + data.avatarUrl + '" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block;" />';
-          }
-          if (removeBtn) removeBtn.style.display = 'inline-flex';
-        }
-      } catch (err) {
-        setAvatarStatus(err.message || 'Failed to upload photo.', false);
-      } finally {
-        if (triggerBtn) {
-          triggerBtn.disabled = false;
-          triggerBtn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Upload photo</span>';
-        }
-        avatarInput.value = '';
-      }
+          setAvatarStatus('Photo saved.', true);
+        },
+        rollback: function (prevUser) {
+          URL.revokeObjectURL(previewUrl);
+          if (prevUser) renderUserData(prevUser);
+          setAvatarStatus('', false);
+        },
+        errorMessage: "We couldn't upload your profile photo right now. Please check your connection and click Try again."
+      });
     });
   }
 
@@ -432,26 +443,37 @@
         tone: 'danger'
       });
       if (!confirmed) return;
-      removeBtn.disabled = true;
-      removeBtn.textContent = 'Removing…';
-      try {
-        var res = await fetch('/api/profile/avatar', {
-          method: 'DELETE',
-          credentials: 'same-origin'
-        });
-        var data = await res.json();
-        if (res.ok && data.ok) {
+
+      window.QFOptimistic.run({
+        key: 'profile:avatar',
+        snapshot: function () {
+          return currentUser;
+        },
+        applyOptimistic: function () {
+          var nextUser = Object.assign({}, currentUser || {}, {
+            avatar_url: '',
+            avatarUrl: '',
+            avatar: '',
+            imageUrl: ''
+          });
+          renderUserData(nextUser);
           setAvatarStatus('Profile photo removed.', true);
-          if (data.user) renderUserData(data.user);
-        } else {
-          setAvatarStatus(data.error || 'Failed to remove photo.', false);
-        }
-      } catch (err) {
-        setAvatarStatus(err.message || 'Failed to remove photo.', false);
-      } finally {
-        removeBtn.disabled = false;
-        removeBtn.textContent = 'Remove';
-      }
+        },
+        execute: function (signal) {
+          return window.QFOptimistic.fetchJson('/api/profile/avatar', {
+            method: 'DELETE',
+            signal: signal
+          });
+        },
+        onCommit: function (data) {
+          if (data && data.user) renderUserData(data.user);
+        },
+        rollback: function (prevUser) {
+          if (prevUser) renderUserData(prevUser);
+          setAvatarStatus('', false);
+        },
+        errorMessage: "We couldn't remove your profile photo right now. Please check your connection and click Try again."
+      });
     });
   }
 

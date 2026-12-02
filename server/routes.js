@@ -4,7 +4,9 @@ import {
   buildDocxBuffer,
   buildHtmlDocument,
   buildMarkdownDocument,
-  normalizeDocumentPayload
+  normalizeDocumentPayload,
+  buildSeededFileBuffer,
+  renderOfficePreviewHtml
 } from './doc-exporter.js';
 import {
   callAiRouter,
@@ -102,6 +104,7 @@ import {
   saveConvexAvatar,
   uploadBufferToConvex,
   fetchProjectPlanFromConvex,
+  fetchProjectPlanMetaFromConvex,
   getLeafFromConvex,
   syncLeafToConvex,
   getKnowledgeHubFromConvex,
@@ -126,6 +129,26 @@ import {
   isActivityAdmin
 } from './activity-log.js';
 import {
+  getBackupOverview,
+  getBackupConfig,
+  updateBackupConfig,
+  runBackupNow,
+  triggerAutomaticBackup,
+  retryBackupJob,
+  enforceRetentionPolicy,
+  listBackupHistory,
+  listRestoreHistory,
+  listAvailableSnapshots,
+  listBackupAuditLogs,
+  verifySnapshotIntegrity,
+  loadVerifiedSnapshotArchive,
+  recordBackupAuditLog
+} from './backup-engine.js';
+import {
+  prepareRestorePlan,
+  executeRestore
+} from './backup-restore.js';
+import {
   ORG_ROLES,
   ORG_TYPES,
   ORG_MODULES,
@@ -134,17 +157,24 @@ import {
   switchActiveOrganization,
   createOrganization,
   updateOrganization,
+  updatePeopleWorkspaceState,
   deleteOrganization,
   createDepartment,
+  updateDepartment,
   deleteDepartment,
   createTeam,
+  updateTeam,
   deleteTeam,
   createOrgInvitation,
+  renewOrgInvitation,
+  revokeOrgInvitation,
   acceptPendingOrgInvitationsForUser,
+  addOrgMemberDirect,
   updateOrgMember,
   removeOrgMember,
   addOrgMemoryItem,
   getOrgDirectoryAndAnalytics,
+  hydrateOrgDirectoryFromConvex,
   searchOrgExperts
 } from './orgs.js';
 import {
@@ -401,6 +431,15 @@ export function createApi(limiter) {
       }
 
       if (!config.isTest) {
+        try {
+          if (!user.convex_user_id) {
+            const remote = await getConvexUserByEmail(email);
+            if (remote && remote.externalId) {
+              db.prepare('UPDATE users SET convex_user_id = ? WHERE id = ?').run(String(remote.externalId), user.id);
+              user.convex_user_id = String(remote.externalId);
+            }
+          }
+        } catch {}
         await syncUserToConvex(user, user.password_hash);
       }
 
@@ -842,15 +881,8 @@ export function createApi(limiter) {
       const starredOnly = url.searchParams.get('starred') === '1';
       const slug = (url.searchParams.get('slug') || '').trim();
 
-      // Cache-aside fast path for default board listing
+      // Always hydrate from Convex first so boards created/edited on another device appear immediately
       const cacheKey = `boards:${user.id}:${starredOnly ? 'starred' : 'all'}`;
-      if (!slug && !query) {
-        const cached = await cacheGet(cacheKey);
-        if (cached && Array.isArray(cached.boards)) {
-          return sendJson(res, 200, { boards: cached.boards, cache: 'hit' });
-        }
-      }
-
       await hydrateUserBoardsFromConvex(user.id);
 
       // Pretty URLs carry the board title, not its id: /app/data-quantals-plan
@@ -906,6 +938,7 @@ export function createApi(limiter) {
           target: { name: board.title, link: `/app/?board=${encodeURIComponent(board.id)}`, id: board.id },
           after: { title: board.title, category: board.category, starred: Boolean(board.starred) }
         });
+        triggerAutomaticBackup({ entityType: 'boards', entityId: board.id, userId: user.id });
         return sendJson(res, 201, { board });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message });
@@ -920,10 +953,9 @@ export function createApi(limiter) {
       if (!board) {
         board = findBoardBySlug(boardId, user.id);
       }
-      if (!board || !board.state) {
-        const hydrated = await hydrateBoardFromConvex(board ? board.id : boardId, user.id);
-        if (hydrated) board = hydrated;
-      }
+      // Always reconcile with Convex so edits from another device are never masked by an older SQLite copy
+      const hydrated = await hydrateBoardFromConvex(board ? board.id : boardId, user.id);
+      if (hydrated) board = hydrated;
       if (!board) return sendJson(res, 404, { error: 'Board not found.' });
       return sendJson(res, 200, { board });
     },
@@ -965,6 +997,7 @@ export function createApi(limiter) {
           before: prevBoard ? { title: prevBoard.title, category: prevBoard.category, starred: Boolean(prevBoard.starred) } : undefined,
           after: { title: board.title, category: board.category, starred: Boolean(board.starred) }
         });
+        triggerAutomaticBackup({ entityType: 'boards', entityId: board.id, userId: user.id });
         return sendJson(res, 200, { board });
       } catch (err) {
         if (err.status === 409) {
@@ -1003,7 +1036,7 @@ export function createApi(limiter) {
      * device.
      * ---------------------------------------------------------------- */
 
-    /** GET /api/projects/:boardId - plan for a board (SQLite, then Convex). */
+    /** GET /api/projects/:boardId - plan for a board (Convex single source of truth, SQLite fallback). */
     async getProjectPlanApi(req, res, boardId) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
@@ -1012,19 +1045,32 @@ export function createApi(limiter) {
       let version = meta ? meta.version : 0;
       let updatedAt = meta ? meta.updatedAt : null;
       let source = plan ? 'sqlite' : null;
-      if (!plan) {
+
+      if (!config.isTest) {
         const scopedId = scopeBoardId(boardId, user.id);
-        plan = await fetchProjectPlanFromConvex(scopedId, user.id);
-        if (!plan && scopedId !== boardId) {
-          plan = await fetchProjectPlanFromConvex(boardId, user.id);
+        let remoteMeta = await fetchProjectPlanMetaFromConvex(scopedId, user.id);
+        if (!remoteMeta && scopedId !== boardId) {
+          remoteMeta = await fetchProjectPlanMetaFromConvex(boardId, user.id);
         }
-        if (plan) {
+        if (
+          remoteMeta &&
+          remoteMeta.plan &&
+          (!plan || remoteMeta.version > version || Number(remoteMeta.updatedAt || 0) > Number(updatedAt || 0))
+        ) {
+          plan = remoteMeta.plan;
+          version = Math.max(version, Number(remoteMeta.version) || 1);
+          updatedAt = Number(remoteMeta.updatedAt || Date.now());
           source = 'convex';
-          // Backfill the local store so the next read is instant.
           try {
-            const saved = await saveProjectPlan(boardId, plan, user.id);
-            version = saved.version || 1;
-            updatedAt = saved.savedAt || Date.now();
+            const internalBid = scopeBoardId(boardId, user.id);
+            db.prepare(`
+              INSERT INTO project_plans (board_id, user_id, plan_json, version, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT(board_id) DO UPDATE SET
+                plan_json = excluded.plan_json,
+                version = MAX(project_plans.version, excluded.version),
+                updated_at = excluded.updated_at
+            `).run(internalBid, user.id, JSON.stringify(plan), version, updatedAt, updatedAt);
           } catch (err) {
             console.warn('[projects] backfill failed:', err.message);
           }
@@ -1057,6 +1103,7 @@ export function createApi(limiter) {
         const result = await saveProjectPlan(boardId, plan, user.id, {
           expectedVersion: body.expectedVersion !== undefined ? Number(body.expectedVersion) : undefined
         });
+        triggerAutomaticBackup({ entityType: 'project_plans', entityId: boardId, userId: user.id });
         return sendJson(res, 200, {
           ok: true,
           boardId,
@@ -1109,6 +1156,283 @@ export function createApi(limiter) {
         return sendJson(res, 403, { error: 'Forbidden. Super Admin privileges required.' });
       }
       return sendJson(res, 200, { stats: getSystemStats() });
+    },
+
+    /* ------------------------------------------------------------------ *
+     * Admin Backup, Disaster Recovery & Restore API
+     * Strictly server-side gated to `owner` / `admin`.
+     * ------------------------------------------------------------------ */
+
+    async _requireBackupAdmin(req, res, operationName = 'backup_access') {
+      const user = await auth(req, res);
+      if (!user) {
+        sendJson(res, 401, { error: 'Not authenticated.' });
+        return null;
+      }
+      if (user.role !== 'owner' && user.role !== 'admin') {
+        recordBackupAuditLog({
+          actor: user,
+          operationType: 'unauthorized_access',
+          triggerType: 'manual',
+          source: 'admin_api',
+          destination: operationName,
+          status: 'blocked',
+          verificationStatus: 'skipped',
+          errorDetails: `Non-admin role "${user.role}" attempted ${operationName}`
+        });
+        sendJson(res, 403, { error: 'Forbidden. Administrator privileges required for backup and recovery operations.' });
+        return null;
+      }
+      return user;
+    },
+
+    /** GET /api/admin/backups/overview */
+    async adminBackupsOverviewApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'overview');
+      if (!user) return;
+      try {
+        const overview = await getBackupOverview();
+        return sendJson(res, 200, { ok: true, ...overview });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    },
+
+    /** GET /api/admin/backups/history */
+    async adminBackupsHistoryApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'history');
+      if (!user) return;
+      const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const items = listBackupHistory({
+        status: urlObj.searchParams.get('status') || 'all',
+        type: urlObj.searchParams.get('type') || 'all',
+        destination: urlObj.searchParams.get('destination') || 'all',
+        dateFrom: urlObj.searchParams.get('dateFrom') || '',
+        dateTo: urlObj.searchParams.get('dateTo') || '',
+        limit: Number(urlObj.searchParams.get('limit') || 100)
+      });
+      return sendJson(res, 200, { ok: true, items });
+    },
+
+    /** GET /api/admin/backups/snapshots */
+    async adminBackupsSnapshotsApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'snapshots');
+      if (!user) return;
+      const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const verifiedOnly = urlObj.searchParams.get('verifiedOnly') === '1' || urlObj.searchParams.get('verifiedOnly') === 'true';
+      const items = listAvailableSnapshots({ verifiedOnly, limit: Number(urlObj.searchParams.get('limit') || 100) });
+      return sendJson(res, 200, { ok: true, items });
+    },
+
+    /** GET /api/admin/backups/restores */
+    async adminBackupsRestoresApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'restore_history');
+      if (!user) return;
+      const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const items = listRestoreHistory({ limit: Number(urlObj.searchParams.get('limit') || 50) });
+      return sendJson(res, 200, { ok: true, items });
+    },
+
+    /** GET /api/admin/backups/logs */
+    async adminBackupsLogsApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'audit_logs');
+      if (!user) return;
+      const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const items = listBackupAuditLogs({
+        operationType: urlObj.searchParams.get('operationType') || 'all',
+        limit: Number(urlObj.searchParams.get('limit') || 100)
+      });
+      return sendJson(res, 200, { ok: true, items });
+    },
+
+    /** GET /api/admin/backups/config */
+    async adminBackupsGetConfigApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'get_config');
+      if (!user) return;
+      return sendJson(res, 200, { ok: true, config: getBackupConfig() });
+    },
+
+    /** PUT /api/admin/backups/config */
+    async adminBackupsSaveConfigApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'save_config');
+      if (!user) return;
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const updated = updateBackupConfig(body, user);
+      return sendJson(res, 200, { ok: true, config: updated });
+    },
+
+    /** POST /api/admin/backups/run - Manual Backup Now */
+    async adminBackupsRunApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'backup_now');
+      if (!user) return;
+      let body = {};
+      try {
+        body = await readJson(req);
+      } catch {
+        body = {};
+      }
+      const backupType = body.backupType === 'incremental' ? 'incremental' : 'full';
+      const scope = backupType === 'incremental' && body.scope ? body.scope : null;
+      const result = await runBackupNow({
+        backupType,
+        triggerType: 'manual',
+        scope,
+        idempotencyKey: body.idempotencyKey ? String(body.idempotencyKey) : '',
+        actor: user,
+        pinned: Boolean(body.pinned)
+      });
+      const payload = result.ok
+        ? result
+        : { ...result, error: result.error || result.job?.errorDetails || 'Backup failed.' };
+      return sendJson(res, result.ok ? 201 : 500, payload);
+    },
+
+    /** POST /api/admin/backups/scheduled - Scheduled cron trigger (CRON_SECRET or admin) */
+    async adminBackupsScheduledApi(req, res) {
+      const cronSecret = config.backup?.cronSecret;
+      const authHeader = String(req.headers.authorization || '');
+      const headerSecret = String(req.headers['x-cron-secret'] || '');
+      const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+      const validCron = Boolean(cronSecret && (bearer === cronSecret || headerSecret === cronSecret));
+
+      let actor = 'system';
+      if (!validCron) {
+        const user = await this._requireBackupAdmin(req, res, 'scheduled_backup');
+        if (!user) return;
+        actor = user;
+      }
+      const result = await runBackupNow({
+        backupType: 'full',
+        triggerType: 'scheduled',
+        actor
+      });
+      const retention = await enforceRetentionPolicy(actor);
+      return sendJson(res, result.ok ? 200 : 500, { ...result, retention });
+    },
+
+    /** POST /api/admin/backups/retention - Run retention cleanup */
+    async adminBackupsRetentionApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'retention_cleanup');
+      if (!user) return;
+      const summary = await enforceRetentionPolicy(user);
+      return sendJson(res, 200, { ok: true, ...summary });
+    },
+
+    /** POST /api/admin/backups/jobs/:jobId/retry */
+    async adminBackupsRetryJobApi(req, res, jobId) {
+      const user = await this._requireBackupAdmin(req, res, 'retry_job');
+      if (!user) return;
+      try {
+        const result = await retryBackupJob(jobId, user);
+        const payload = result.ok
+          ? result
+          : { ...result, error: result.error || result.job?.errorDetails || 'Backup retry failed.' };
+        return sendJson(res, result.ok ? 200 : 500, payload);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    },
+
+    /** POST /api/admin/backups/:backupId/verify */
+    async adminBackupsVerifyApi(req, res, backupId) {
+      const user = await this._requireBackupAdmin(req, res, 'verify_snapshot');
+      if (!user) return;
+      try {
+        const result = await verifySnapshotIntegrity(backupId, user);
+        return sendJson(res, result.ok ? 200 : 422, result);
+      } catch (err) {
+        return sendJson(res, 404, { error: err.message });
+      }
+    },
+
+    /** GET /api/admin/backups/:backupId/download */
+    async adminBackupsDownloadApi(req, res, backupId) {
+      const user = await this._requireBackupAdmin(req, res, 'download_archive');
+      if (!user) return;
+      try {
+        const loaded = await loadVerifiedSnapshotArchive(backupId);
+        recordBackupAuditLog({
+          backupId,
+          jobId: loaded.snapshot.jobId,
+          actor: user,
+          operationType: 'download',
+          triggerType: 'manual',
+          source: loaded.loadedFrom,
+          destination: 'admin_download',
+          status: 'completed',
+          recordsProcessed: loaded.snapshot.recordsCount,
+          filesProcessed: loaded.snapshot.filesCount,
+          verificationStatus: 'verified',
+          metadata: { sizeBytes: loaded.sizeBytes, checksum: loaded.checksum.slice(0, 16) }
+        });
+        const safeName = `${backupId.replace(/[^a-zA-Z0-9._-]/g, '_')}.json.gz`;
+        res.writeHead(200, {
+          'Content-Type': 'application/gzip',
+          'Content-Length': String(loaded.gzBuffer.length),
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          'X-Backup-Checksum': loaded.checksum,
+          'Cache-Control': 'private, no-store'
+        });
+        return res.end(loaded.gzBuffer);
+      } catch (err) {
+        return sendJson(res, 404, { error: err.message });
+      }
+    },
+
+    /** POST /api/admin/backups/restore/preview */
+    async adminBackupsRestorePreviewApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'restore_preview');
+      if (!user) return;
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body.backupId) return sendJson(res, 400, { error: 'backupId is required.' });
+      try {
+        const plan = await prepareRestorePlan({
+          backupId: String(body.backupId),
+          mode: String(body.mode || 'test_restore'),
+          scope: body.scope || null,
+          actor: user
+        });
+        return sendJson(res, 200, { ok: true, plan });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    },
+
+    /** POST /api/admin/backups/restore/execute */
+    async adminBackupsRestoreExecuteApi(req, res) {
+      const user = await this._requireBackupAdmin(req, res, 'restore_execute');
+      if (!user) return;
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body.backupId) return sendJson(res, 400, { error: 'backupId is required.' });
+      try {
+        const result = await executeRestore({
+          backupId: String(body.backupId),
+          mode: String(body.mode || 'test_restore'),
+          scope: body.scope || null,
+          challengeToken: String(body.challengeToken || ''),
+          confirmed: Boolean(body.confirmed),
+          secondConfirmation: String(body.secondConfirmation || ''),
+          actor: user
+        });
+        return sendJson(res, result.ok ? 200 : 422, result);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
     },
 
     /** GET /api/ai/status — Multi-agent AI router health (no secrets) */
@@ -1276,7 +1600,22 @@ export function createApi(limiter) {
       });
     },
 
-    /** POST /api/files/save (and POST /api/files) - record metadata after Cloudinary upload */
+    /** POST /api/files/vault-upload-url - Signed Convex _storage upload URL for PDF/ZIP/Vault files */
+    async vaultUploadUrlApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      try {
+        const uploadUrl = await generateConvexUploadUrl(user.id);
+        if (!uploadUrl) {
+          return sendJson(res, 503, { success: false, error: 'Cloud storage upload URL unavailable.' });
+        }
+        return sendJson(res, 200, { success: true, uploadUrl });
+      } catch (err) {
+        return sendJson(res, 503, { success: false, error: err.message || 'Cloud storage unavailable.' });
+      }
+    },
+
+    /** POST /api/files/save (and POST /api/files) - record metadata after Cloudinary or Convex _storage upload */
     async saveFileApi(req, res) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
@@ -1287,8 +1626,17 @@ export function createApi(limiter) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
       const name = String(body.name || '').trim();
-      const url = String(body.url || '').trim();
-      if (!name || !url) return sendJson(res, 400, { error: 'name and url are required.' });
+      let url = String(body.url || '').trim();
+      let publicId = String(body.publicId || '').trim();
+      let resourceType = String(body.resourceType || 'image');
+      if (body.storageId) {
+        const storageId = String(body.storageId).trim();
+        const resolvedUrl = await getConvexFileUrl(storageId);
+        if (resolvedUrl) url = resolvedUrl;
+        publicId = `convex:${storageId}`;
+        resourceType = 'raw';
+      }
+      if (!name || (!url && !publicId)) return sendJson(res, 400, { error: 'name and url are required.' });
       const ext = name.includes('.') ? name.split('.').pop().toLowerCase().slice(0, 12) : '';
       const id = 'file-' + crypto.randomUUID();
       const row = createUserFile(user.id, {
@@ -1299,16 +1647,17 @@ export function createApi(limiter) {
         mimeType: String(body.type || body.mime || 'application/octet-stream'),
         extension: ext,
         url,
-        publicId: String(body.publicId || ''),
-        resourceType: String(body.resourceType || 'image'),
+        publicId,
+        resourceType,
         visibility: String(body.visibility || 'coordinators'),
         uploadedBy: user.name || user.email
       });
       if (row?._convexSyncPromise) await row._convexSyncPromise;
+      triggerAutomaticBackup({ entityType: 'files', entityId: id, userId: user.id });
       return sendJson(res, 201, { success: true, file: row });
     },
 
-    /** POST /api/files/upload - JSON base64 upload for PDF/ZIP stored locally */
+    /** POST /api/files/upload - JSON base64 upload for PDF/ZIP persisted to Convex _storage + local cache */
     async uploadFileApi(req, res) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
@@ -1322,63 +1671,208 @@ export function createApi(limiter) {
       const dataBase64 = String(body.dataBase64 || '');
       if (!name || !dataBase64) return sendJson(res, 400, { error: 'name and file data are required.' });
       const ext = name.includes('.') ? name.split('.').pop().toLowerCase().slice(0, 12) : '';
+      const mimeType = String(body.mimeType || 'application/octet-stream');
+      const rawBuffer = Buffer.from(dataBase64, 'base64');
       const id = 'file-' + crypto.randomUUID();
+
+      // Persist durably to Convex _storage so Vercel serverless cold starts never lose uploaded PDF/ZIP bytes.
+      let cloudUrl = '';
+      let cloudPublicId = '';
+      if (!config.isTest) {
+        try {
+          const uploaded = await uploadBufferToConvex(rawBuffer, mimeType, user.id);
+          if (uploaded && uploaded.storageId) {
+            cloudPublicId = `convex:${uploaded.storageId}`;
+            cloudUrl = uploaded.url || '';
+          }
+        } catch (err) {
+          console.warn('[files] Convex _storage upload fallback to local DB:', err.message);
+        }
+      }
+
       const row = createUserFile(user.id, {
         id,
         folderId: body.folderId || null,
         name,
-        size: Number(body.size) || Buffer.from(dataBase64, 'base64').length,
-        mimeType: String(body.mimeType || 'application/octet-stream'),
+        size: Number(body.size) || rawBuffer.length,
+        mimeType,
         extension: ext,
-        url: '',
-        publicId: '',
+        url: cloudUrl,
+        publicId: cloudPublicId,
         resourceType: 'raw',
         visibility: String(body.visibility || 'coordinators'),
         uploadedBy: user.name || user.email,
         dataBase64
       });
       if (row?._convexSyncPromise) await row._convexSyncPromise;
+      triggerAutomaticBackup({ entityType: 'files', entityId: id, userId: user.id });
       return sendJson(res, 201, { success: true, file: row });
     },
 
-    /** GET /api/files/:id/content - stream file bytes from DB or Cloudinary */
-    async getFileContentApi(req, res, fileId) {
+    /** POST /api/files/:id/share - Mint a 7-day HMAC-signed shareable URL for any file */
+    async shareFileLinkApi(req, res, fileId) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
-      const file = getUserFile(user.id, fileId);
+      let file = getUserFile(user.id, fileId);
+      if (!file) {
+        await hydrateUserFilesAndFoldersFromConvex(user.id);
+        file = getUserFile(user.id, fileId);
+      }
       if (!file) return sendJson(res, 404, { error: 'File not found.' });
 
-      if (file.data_base64) {
-        const buf = Buffer.from(file.data_base64, 'base64');
+      const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+      const payloadB64 = Buffer.from(JSON.stringify({ uid: Number(user.id), fid: String(fileId), exp }), 'utf8').toString('base64url');
+      const sig = crypto.createHmac('sha256', config.session.secret).update(payloadB64).digest('base64url');
+      const shareToken = `${payloadB64}.${sig}`;
+
+      const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
+      const host = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim() || req.headers.host || 'localhost';
+      const shareUrl = `${proto}://${host}/api/files/${encodeURIComponent(fileId)}/content?share=${encodeURIComponent(shareToken)}`;
+      return sendJson(res, 200, { success: true, url: shareUrl, expiresAt: exp });
+    },
+
+    /** GET /api/files/:id/content - stream file bytes (or ?preview=html) from DB, Convex _storage, Cloudinary, or Vault seed */
+    async getFileContentApi(req, res, fileId) {
+      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      const shareParam = reqUrl.searchParams.get('share') || '';
+
+      let targetUserId = null;
+      const user = await auth(req, res);
+      if (user) {
+        targetUserId = user.id;
+      } else if (shareParam) {
+        const parts = shareParam.split('.');
+        if (parts.length === 2) {
+          const [payloadB64, sigB64] = parts;
+          const expectedSig = crypto.createHmac('sha256', config.session.secret).update(payloadB64).digest();
+          const actualSig = Buffer.from(sigB64, 'base64url');
+          if (expectedSig.length === actualSig.length && crypto.timingSafeEqual(expectedSig, actualSig)) {
+            try {
+              const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+              if (parsed && parsed.fid === String(fileId) && Number(parsed.exp) > Date.now() && Number(parsed.uid) > 0) {
+                targetUserId = Number(parsed.uid);
+              }
+            } catch {}
+          }
+        }
+      }
+      if (!targetUserId) return sendJson(res, 401, { error: 'Not authenticated.' });
+
+      let file = getUserFile(targetUserId, fileId);
+      // On cold Vercel serverless instances, /tmp/data/app.db has no remote user files yet: hydrate from Convex!
+      if (!file || (!file.data_base64 && !file.url && !String(file.id || '').startsWith('file-seed-'))) {
+        await hydrateUserFilesAndFoldersFromConvex(targetUserId);
+        file = getUserFile(targetUserId, fileId);
+      }
+      if (!file || file.visibility === '__deleted__') return sendJson(res, 404, { error: 'File not found.' });
+
+      const forceDownload = reqUrl.searchParams.get('download') === '1';
+      const previewMode = reqUrl.searchParams.get('preview') || '';
+      const asciiName = String(file.name || 'download').replace(/["\\\r\n]/g, '_');
+      const utf8Name = encodeURIComponent(String(file.name || 'download'));
+      const disposition = `${forceDownload ? 'attachment' : 'inline'}; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`;
+
+      const sendBuffer = (buf, contentType) => {
+        if (previewMode === 'html') {
+          const ext = String(file.extension || (String(file.name || '').includes('.') ? String(file.name).split('.').pop() : '')).toLowerCase();
+          const html = renderOfficePreviewHtml(buf, ext, file.name);
+          const htmlBuf = Buffer.from(html, 'utf8');
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Length': String(htmlBuf.length),
+            'Cache-Control': 'private, no-store'
+          });
+          return res.end(htmlBuf);
+        }
         res.writeHead(200, {
-          'Content-Type': file.mime_type || 'application/octet-stream',
+          'Content-Type': contentType || file.mime_type || 'application/octet-stream',
           'Content-Length': String(buf.length),
-          'Content-Disposition': `inline; filename="${encodeURIComponent(file.name)}"`,
+          'Content-Disposition': disposition,
           'Cache-Control': 'private, no-store'
         });
         return res.end(buf);
+      };
+
+      // 1. Local SQLite base64 cache
+      if (file.data_base64) {
+        return sendBuffer(Buffer.from(file.data_base64, 'base64'), file.mime_type);
       }
 
-      if (!file.url) return sendJson(res, 404, { error: 'File content not available.' });
-      try {
-        const upstream = await fetch(file.url);
-        if (!upstream.ok) {
-          return sendJson(res, upstream.status === 401 || upstream.status === 403 ? 503 : 404, {
-            error: 'Could not retrieve file from Cloudinary.'
-          });
-        }
-        const arrBuf = await upstream.arrayBuffer();
-        const buf = Buffer.from(arrBuf);
-        res.writeHead(200, {
-          'Content-Type': file.mime_type || upstream.headers.get('content-type') || 'application/octet-stream',
-          'Content-Length': String(buf.length),
-          'Content-Disposition': `inline; filename="${encodeURIComponent(file.name)}"`,
-          'Cache-Control': 'private, no-store'
-        });
-        return res.end(buf);
-      } catch (err) {
-        return sendJson(res, 502, { error: 'Upstream storage unavailable.' });
+      // 2. Convex _storage durable blob (public_id = "convex:<storageId>")
+      const pubId = String(file.public_id || '');
+      if (pubId.startsWith('convex:')) {
+        const storageId = pubId.slice('convex:'.length).trim();
+        let targetUrl = file.url || '';
+        try {
+          if (!targetUrl) {
+            targetUrl = (await getConvexFileUrl(storageId)) || '';
+          }
+          let upstream = targetUrl ? await fetch(targetUrl) : null;
+          if (!upstream || !upstream.ok) {
+            const refreshedUrl = await getConvexFileUrl(storageId);
+            if (refreshedUrl && refreshedUrl !== targetUrl) {
+              upstream = await fetch(refreshedUrl);
+            }
+          }
+          if (upstream && upstream.ok) {
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            return sendBuffer(buf, file.mime_type || upstream.headers.get('content-type'));
+          }
+        } catch {}
       }
+
+      // 3. Upstream Cloudinary / HTTPS URL (with signed Cloudinary fallback for restricted PDF/raw assets)
+      if (file.url) {
+        try {
+          let upstream = await fetch(file.url);
+          if (!upstream.ok && pubId && !pubId.startsWith('convex:')) {
+            const creds = parseCloudinaryUrl(config.cloudinary.url);
+            if (creds) {
+              const candidateTypes = Array.from(new Set([
+                ['image', 'video', 'raw'].includes(file.resource_type) ? file.resource_type : 'raw',
+                'raw',
+                'image'
+              ]));
+              for (const rt of candidateTypes) {
+                const timestamp = Math.floor(Date.now() / 1000);
+                const sigParams = { public_id: pubId, timestamp };
+                if (file.extension && rt !== 'raw') sigParams.format = file.extension;
+                const signature = signCloudinary(sigParams, creds.apiSecret);
+                const qs = new URLSearchParams({
+                  public_id: pubId,
+                  timestamp: String(timestamp),
+                  api_key: creds.apiKey,
+                  signature
+                });
+                if (sigParams.format) qs.set('format', sigParams.format);
+                const signedDlUrl = `https://api.cloudinary.com/v1_1/${creds.cloudName}/${rt}/download?${qs.toString()}`;
+                const retryRes = await fetch(signedDlUrl);
+                if (retryRes.ok) {
+                  upstream = retryRes;
+                  break;
+                }
+              }
+            }
+          }
+          if (!upstream.ok) {
+            return sendJson(res, upstream.status === 401 || upstream.status === 403 ? 503 : 404, {
+              error: 'Could not retrieve file from Cloudinary.'
+            });
+          }
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          return sendBuffer(buf, file.mime_type || upstream.headers.get('content-type'));
+        } catch {
+          return sendJson(res, 502, { error: 'Upstream storage unavailable.' });
+        }
+      }
+
+      // 4. Seeded workspace reference documents (`file-seed-*` or legacy unhydrated vault rows)
+      if (String(file.id || '').startsWith('file-seed-') || (!file.url && !file.public_id)) {
+        const synthesized = buildSeededFileBuffer(file);
+        return sendBuffer(synthesized.buffer, synthesized.mimeType);
+      }
+
+      return sendJson(res, 404, { error: 'File content not available.' });
     },
 
     /** POST /api/files/:id/move */
@@ -1391,6 +1885,9 @@ export function createApi(limiter) {
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
+      if (!getUserFile(user.id, fileId)) {
+        await hydrateUserFilesAndFoldersFromConvex(user.id);
+      }
       const result = moveUserFile(user.id, fileId, body.folderId || null);
       if (result?._convexSyncPromise) await result._convexSyncPromise;
       return sendJson(res, 200, { success: true, ...result });
@@ -1401,24 +1898,29 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const id = fileIdArg || (req.params && req.params.id) || (req.url.match(/\/api\/files\/([^/?]+)/) || [])[1];
+      if (!getUserFile(user.id, id)) {
+        await hydrateUserFilesAndFoldersFromConvex(user.id);
+      }
       const row = deleteUserFile(user.id, id);
       if (!row) return sendJson(res, 404, { error: 'File not found.' });
       if (row?._convexSyncPromise) await row._convexSyncPromise;
       try {
-        const creds = parseCloudinaryUrl(config.cloudinary.url);
-        if (creds && row.publicId) {
-          const timestamp = Math.floor(Date.now() / 1000);
-          const rt = ['image', 'video', 'raw'].includes(row.resourceType) ? row.resourceType : 'image';
-          const signature = signCloudinary({ public_id: row.publicId, timestamp }, creds.apiSecret);
-          const form = new URLSearchParams();
-          form.set('public_id', row.publicId);
-          form.set('timestamp', String(timestamp));
-          form.set('api_key', creds.apiKey);
-          form.set('signature', signature);
-          await fetch(`https://api.cloudinary.com/v1_1/${creds.cloudName}/${rt}/destroy`, {
-            method: 'POST',
-            body: form
-          });
+        if (row.publicId && !String(row.publicId).startsWith('convex:')) {
+          const creds = parseCloudinaryUrl(config.cloudinary.url);
+          if (creds) {
+            const timestamp = Math.floor(Date.now() / 1000);
+            const rt = ['image', 'video', 'raw'].includes(row.resourceType) ? row.resourceType : 'image';
+            const signature = signCloudinary({ public_id: row.publicId, timestamp }, creds.apiSecret);
+            const form = new URLSearchParams();
+            form.set('public_id', row.publicId);
+            form.set('timestamp', String(timestamp));
+            form.set('api_key', creds.apiKey);
+            form.set('signature', signature);
+            await fetch(`https://api.cloudinary.com/v1_1/${creds.cloudName}/${rt}/destroy`, {
+              method: 'POST',
+              body: form
+            });
+          }
         }
       } catch {}
       return sendJson(res, 200, { success: true, ok: true, id: row.id, name: row.name });
@@ -1555,6 +2057,7 @@ export function createApi(limiter) {
           target: { name: q.qno ? `Quotation #${q.qno}` : 'Quotation', link: '/dashboard/quotation/', id: q.qno || 'quotation' },
           after: { qno: q.qno || '', client: q.toOrg || q.toName || '', lineItems: Array.isArray(q.rows) ? q.rows.length : 0 }
         });
+        triggerAutomaticBackup({ entityType: 'quotations', userId: user.id });
         return sendJson(res, 200, { success: true, ...result });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
@@ -1642,6 +2145,7 @@ export function createApi(limiter) {
           target: { name: inv.qno ? `Invoice #${inv.qno}` : 'Invoice', link: '/dashboard/invoice/', id: inv.qno || 'invoice' },
           after: { qno: inv.qno || '', client: inv.toOrg || inv.toName || '', lineItems: Array.isArray(inv.rows) ? inv.rows.length : 0 }
         });
+        triggerAutomaticBackup({ entityType: 'invoices', userId: user.id });
         return sendJson(res, 200, { success: true, ...result });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
@@ -1729,6 +2233,7 @@ export function createApi(limiter) {
           target: { name: rcp.qno ? `Receipt #${rcp.qno}` : 'Receipt', link: '/dashboard/receipt/', id: rcp.qno || 'receipt' },
           after: { qno: rcp.qno || '', client: rcp.toOrg || rcp.toName || '', lineItems: Array.isArray(rcp.items) ? rcp.items.length : 0 }
         });
+        triggerAutomaticBackup({ entityType: 'receipts', userId: user.id });
         return sendJson(res, 200, { success: true, ...result });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
@@ -1764,6 +2269,7 @@ export function createApi(limiter) {
       }
       try {
         const result = await saveUserNotepad(user.id, body && body.notes);
+        triggerAutomaticBackup({ entityType: 'notepads', userId: user.id });
         return sendJson(res, 200, { success: true, ...result });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
@@ -1777,10 +2283,13 @@ export function createApi(limiter) {
       try {
         await hydrateEcosystemFromConvex(user.id);
         let saved = getUserKnowledgeHub(user.id);
-        if (!saved) {
+        if (!config.isTest) {
           const remote = await getKnowledgeHubFromConvex(user.id);
-          if (remote && remote.state) {
-            saveUserKnowledgeHub(user.id, remote.state);
+          if (remote && remote.state && (!saved || Number(remote.updatedAt || 0) >= Number(saved.updatedAt || 0))) {
+            db.prepare(`
+              INSERT INTO knowledge_hub (user_id, state_json, updated_at) VALUES (?, ?, ?)
+              ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at
+            `).run(user.id, JSON.stringify(remote.state), Number(remote.updatedAt || Date.now()));
             saved = remote;
           }
         }
@@ -1809,6 +2318,7 @@ export function createApi(limiter) {
       try {
         const result = saveUserKnowledgeHub(user.id, body && body.state);
         const convexRes = await syncKnowledgeHubToConvex(user.id, body && body.state, result.updatedAt);
+        triggerAutomaticBackup({ entityType: 'knowledge', userId: user.id });
         return sendJson(res, 200, { success: true, ...result, convexSynced: Boolean(convexRes) });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
@@ -1822,10 +2332,13 @@ export function createApi(limiter) {
       try {
         await hydrateEcosystemFromConvex(user.id);
         let saved = getUserOsWorkspace(user.id);
-        if (!saved) {
+        if (!config.isTest) {
           const remote = await getOsWorkspaceFromConvex(user.id);
-          if (remote && remote.state) {
-            saveUserOsWorkspace(user.id, remote.state);
+          if (remote && remote.state && (!saved || Number(remote.updatedAt || 0) >= Number(saved.updatedAt || 0))) {
+            db.prepare(`
+              INSERT INTO os_workspace (user_id, state_json, updated_at) VALUES (?, ?, ?)
+              ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at
+            `).run(user.id, JSON.stringify(remote.state), Number(remote.updatedAt || Date.now()));
             saved = remote;
           }
         }
@@ -1860,32 +2373,40 @@ export function createApi(limiter) {
       try {
         const result = saveUserOsWorkspace(user.id, body && body.state);
         const convexRes = await syncOsWorkspaceToConvex(user.id, body && body.state, result.updatedAt);
+        triggerAutomaticBackup({ entityType: 'os', userId: user.id });
         return sendJson(res, 200, { success: true, ...result, convexSynced: Boolean(convexRes) });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
     },
 
-    /** GET /api/leaf — Load Leaf workspace (Redis cache-aside -> Convex; ?fresh=1 bypasses cache) */
+    /** GET /api/leaf — Load Leaf workspace (Convex authoritative -> SQLite/Redis fallback) */
     async getLeafApi(req, res) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       try {
-        const reqUrl = new URL(req.url || '/api/leaf', 'http://localhost');
-        const forceFresh = reqUrl.searchParams.get('fresh') === '1';
         const cacheKey = `leaf:${user.id}`;
-        if (!forceFresh) {
-          const cached = await cacheGet(cacheKey);
-          if (cached && cached.workspace) {
-            return sendJson(res, 200, { ok: true, workspace: cached.workspace, cache: 'hit' });
+        let saved = await getLeafFromConvex(user.id);
+        if (!saved) {
+          const localLeaf = db.prepare('SELECT workspace_json FROM user_leaf_workspaces WHERE user_id = ?').get(user.id);
+          if (localLeaf && localLeaf.workspace_json) {
+            try { saved = JSON.parse(localLeaf.workspace_json); } catch {}
           }
         }
-        const saved = await getLeafFromConvex(user.id);
+        if (!saved) {
+          const cached = await cacheGet(cacheKey);
+          if (cached && cached.workspace) saved = cached.workspace;
+        }
         if (saved) {
+          db.prepare('INSERT OR REPLACE INTO user_leaf_workspaces (user_id, workspace_json, updated_at) VALUES (?, ?, ?)').run(
+            user.id,
+            JSON.stringify(saved),
+            Number(saved.updatedAt || Date.now())
+          );
           cacheSet(cacheKey, { workspace: saved }, 120).catch(() => {});
           indexLeafPagesInRedis(user.id, saved.pages).catch(() => {});
         }
-        return sendJson(res, 200, { ok: true, workspace: saved || null, cache: forceFresh ? 'bypass' : 'miss' });
+        return sendJson(res, 200, { ok: true, workspace: saved || null, source: 'convex' });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message || 'Failed to load Leaf workspace.' });
       }
@@ -1908,6 +2429,11 @@ export function createApi(limiter) {
         const now = Date.now();
         const synced = await syncLeafToConvex(user.id, body, now);
         const workspace = { ...body, updatedAt: now };
+        db.prepare('INSERT OR REPLACE INTO user_leaf_workspaces (user_id, workspace_json, updated_at) VALUES (?, ?, ?)').run(
+          user.id,
+          JSON.stringify(workspace),
+          now
+        );
         cacheSet(`leaf:${user.id}`, { workspace }, 120).catch(() => {});
         indexLeafPagesInRedis(user.id, body.pages).catch(() => {});
         recordActivity({
@@ -1918,6 +2444,7 @@ export function createApi(limiter) {
           target: { name: 'Leaf Workspace', link: '/dashboard/leaf/', id: 'leaf' },
           after: { spaces: Object.keys(body.spaces || {}).length, pages: Object.keys(body.pages || {}).length }
         });
+        triggerAutomaticBackup({ entityType: 'leaf', userId: user.id });
         return sendJson(res, 200, { ok: true, updatedAt: now, convexSynced: Boolean(synced) });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message || 'Failed to save Leaf workspace.' });
@@ -1951,22 +2478,33 @@ export function createApi(limiter) {
       }
     },
 
-    /** GET /api/crm — Load CRM workspace (Redis cache-aside -> Convex) */
+    /** GET /api/crm — Load CRM workspace (Convex authoritative -> SQLite/Redis fallback) */
     async getCrmApi(req, res) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       try {
         const cacheKey = `crm:${user.id}`;
-        const cached = await cacheGet(cacheKey);
-        if (cached && cached.data) {
-          return sendJson(res, 200, { ok: true, data: cached.data, updatedAt: cached.updatedAt, cache: 'hit' });
+        let saved = await getCrmFromConvex(user.id);
+        if (!saved) {
+          const localCrm = db.prepare('SELECT data_json, updated_at FROM user_crm_workspaces WHERE user_id = ?').get(user.id);
+          if (localCrm && localCrm.data_json) {
+            try { saved = { data: JSON.parse(localCrm.data_json), updatedAt: localCrm.updated_at }; } catch {}
+          }
         }
-        const saved = await getCrmFromConvex(user.id);
+        if (!saved) {
+          const cached = await cacheGet(cacheKey);
+          if (cached && cached.data) saved = { data: cached.data, updatedAt: cached.updatedAt };
+        }
         if (saved && saved.data) {
+          db.prepare('INSERT OR REPLACE INTO user_crm_workspaces (user_id, data_json, updated_at) VALUES (?, ?, ?)').run(
+            user.id,
+            JSON.stringify(saved.data),
+            Number(saved.updatedAt || Date.now())
+          );
           cacheSet(cacheKey, { data: saved.data, updatedAt: saved.updatedAt }, 120).catch(() => {});
           indexCrmContactsInRedis(user.id, saved.data.contacts).catch(() => {});
         }
-        return sendJson(res, 200, { ok: true, data: saved ? saved.data : null, updatedAt: saved ? saved.updatedAt : null });
+        return sendJson(res, 200, { ok: true, data: saved ? saved.data : null, updatedAt: saved ? saved.updatedAt : null, source: 'convex' });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message || 'Failed to load CRM data.' });
       }
@@ -1988,6 +2526,11 @@ export function createApi(limiter) {
       try {
         const now = Number(body.updatedAt) || Date.now();
         const synced = await syncCrmToConvex(user.id, body.data, now);
+        db.prepare('INSERT OR REPLACE INTO user_crm_workspaces (user_id, data_json, updated_at) VALUES (?, ?, ?)').run(
+          user.id,
+          JSON.stringify(body.data),
+          now
+        );
         cacheSet(`crm:${user.id}`, { data: body.data, updatedAt: now }, 120).catch(() => {});
         indexCrmContactsInRedis(user.id, body.data.contacts).catch(() => {});
         recordActivity({
@@ -2002,6 +2545,7 @@ export function createApi(limiter) {
             tasks: Array.isArray(body.data.tasks) ? body.data.tasks.length : 0
           }
         });
+        triggerAutomaticBackup({ entityType: 'crm', userId: user.id });
         return sendJson(res, 200, { ok: true, updatedAt: now, convexSynced: Boolean(synced) });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message || 'Failed to save CRM data.' });
@@ -2651,6 +3195,7 @@ export function createApi(limiter) {
           target: { name: ctx.activeOrg.name, link: '/dashboard/people/', id: ctx.activeOrg.id },
           after: { name: ctx.activeOrg.name, orgType: ctx.activeOrg.orgType, plan: ctx.activeOrg.plan }
         });
+        triggerAutomaticBackup({ entityType: 'orgs', orgId: ctx.activeOrg.id, userId: user.id });
         return sendJson(res, 201, { ok: true, ...ctx });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
@@ -2697,6 +3242,7 @@ export function createApi(limiter) {
           before: { name: ctx.activeOrg.name, plan: ctx.activeOrg.plan },
           after: { name: updated.name, plan: updated.plan }
         });
+        triggerAutomaticBackup({ entityType: 'orgs', orgId: updated.id, userId: user.id });
         return sendJson(res, 200, { ok: true, organization: updated });
       } catch (err) {
         return sendJson(res, err.status || 403, { error: err.message });
@@ -2724,18 +3270,21 @@ export function createApi(limiter) {
       }
     },
 
-    /** GET /api/orgs/current/directory — People, Depts, Teams, Invites, Memory, Analytics */
+    /** GET /api/orgs/current/directory — People, Depts, Teams, Invites, Memory, Analytics (Convex-hydrated) */
     async getOrgDirectoryApi(req, res) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const convexStatus = await hydrateOrgDirectoryFromConvex(user.id);
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) {
-        return sendJson(res, 200, { ok: true, needsOnboarding: true, directory: null });
+        return sendJson(res, 200, { ok: true, needsOnboarding: true, convexSynced: Boolean(convexStatus && convexStatus.synced), directory: null });
       }
       const directory = getOrgDirectoryAndAnalytics(ctx.activeOrg.id);
       return sendJson(res, 200, {
         ok: true,
         needsOnboarding: false,
+        convexSynced: Boolean(convexStatus && convexStatus.synced),
+        callerUserId: user.id,
         permissions: ctx.permissions,
         roles: ORG_ROLES,
         plans: BILLING_PLANS,
@@ -2778,7 +3327,31 @@ export function createApi(limiter) {
           description: `Created department "${dept.name}" in ${ctx.activeOrg.name}`,
           target: { name: dept.name, link: '/dashboard/people/', id: dept.id }
         });
+        triggerAutomaticBackup({ entityType: 'orgs', orgId: ctx.activeOrg.id, entityId: dept.id, userId: user.id });
         return sendJson(res, 201, { ok: true, department: dept });
+      } catch (err) {
+        return sendJson(res, err.status || 403, { error: err.message });
+      }
+    },
+
+    /** PATCH /api/orgs/current/departments/:id */
+    async updateOrgDepartmentApi(req, res, deptId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const ctx = getActiveOrgContext(user.id);
+      if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      let body = {};
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const dept = updateDepartment({
+          orgId: ctx.activeOrg.id,
+          actor: user,
+          deptId,
+          name: body.name,
+          description: body.description,
+          headUserId: body.headUserId
+        });
+        return sendJson(res, 200, { ok: true, department: dept });
       } catch (err) {
         return sendJson(res, err.status || 403, { error: err.message });
       }
@@ -2813,7 +3386,9 @@ export function createApi(limiter) {
           departmentId: body.departmentId || null,
           name: body.name,
           description: body.description || '',
-          leadUserId: body.leadUserId || null
+          leadUserId: body.leadUserId || null,
+          needs: Array.isArray(body.needs) ? body.needs : [],
+          memberUserIds: Array.isArray(body.memberUserIds) ? body.memberUserIds : []
         });
         recordActivity({
           req,
@@ -2822,7 +3397,35 @@ export function createApi(limiter) {
           description: `Created team "${team.name}" in ${ctx.activeOrg.name}`,
           target: { name: team.name, link: '/dashboard/people/', id: team.id }
         });
+        triggerAutomaticBackup({ entityType: 'orgs', orgId: ctx.activeOrg.id, entityId: team.id, userId: user.id });
         return sendJson(res, 201, { ok: true, team });
+      } catch (err) {
+        return sendJson(res, err.status || 403, { error: err.message });
+      }
+    },
+
+    /** PATCH /api/orgs/current/teams/:id */
+    async updateOrgTeamApi(req, res, teamId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const ctx = getActiveOrgContext(user.id);
+      if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      let body = {};
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const team = updateTeam({
+          orgId: ctx.activeOrg.id,
+          actor: user,
+          teamId,
+          name: body.name,
+          description: body.description,
+          departmentId: body.departmentId,
+          leadUserId: body.leadUserId,
+          needs: body.needs,
+          addUserIds: body.addUserIds,
+          removeUserIds: body.removeUserIds
+        });
+        return sendJson(res, 200, { ok: true, team });
       } catch (err) {
         return sendJson(res, err.status || 403, { error: err.message });
       }
@@ -2888,9 +3491,90 @@ export function createApi(limiter) {
           description: `Sent ${created.length} organisation invitation(s) (${body.role || 'MEMBER'})`,
           target: { name: ctx.activeOrg.name, link: '/dashboard/people/', id: ctx.activeOrg.id }
         });
+        triggerAutomaticBackup({ entityType: 'orgs', orgId: ctx.activeOrg.id, userId: user.id });
         return sendJson(res, 201, { ok: true, invitations: created });
       } catch (err) {
         return sendJson(res, err.status || 403, { error: err.message });
+      }
+    },
+
+    /** PATCH /api/orgs/current/people-state — Persist Leave, Roles matrix, Saved Views, Join Requests & People Log */
+    async updatePeopleStateApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const ctx = getActiveOrgContext(user.id);
+      if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      let body = {};
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const peopleWorkspace = updatePeopleWorkspaceState({ orgId: ctx.activeOrg.id, actor: user, patch: body });
+        return sendJson(res, 200, { ok: true, peopleWorkspace });
+      } catch (err) {
+        return sendJson(res, err.status || 403, { error: err.message });
+      }
+    },
+
+    /** PATCH /api/orgs/current/invitations/:id — Renew / resend invitation */
+    async renewOrgInvitationApi(req, res, inviteId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const ctx = getActiveOrgContext(user.id);
+      if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      try {
+        const invitation = renewOrgInvitation({ orgId: ctx.activeOrg.id, actor: user, inviteId });
+        return sendJson(res, 200, { ok: true, invitation });
+      } catch (err) {
+        return sendJson(res, err.status || 403, { error: err.message });
+      }
+    },
+
+    /** DELETE /api/orgs/current/invitations/:id */
+    async revokeOrgInvitationApi(req, res, inviteId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const ctx = getActiveOrgContext(user.id);
+      if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      try {
+        revokeOrgInvitation({ orgId: ctx.activeOrg.id, actor: user, inviteId });
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, err.status || 403, { error: err.message });
+      }
+    },
+
+    /** POST /api/orgs/current/members — Directly add/provision an individual member (to make up a team) */
+    async addOrgMemberDirectApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const ctx = getActiveOrgContext(user.id);
+      if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      let body = {};
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const member = addOrgMemberDirect({
+          orgId: ctx.activeOrg.id,
+          actor: user,
+          name: body.name,
+          email: body.email,
+          role: body.role || 'MEMBER',
+          departmentId: body.departmentId || '',
+          teamId: body.teamId || '',
+          jobTitle: body.jobTitle || '',
+          availability: body.availability || 'Available',
+          workload: body.workload !== undefined ? Number(body.workload) : 40,
+          location: body.location || '',
+          skills: body.skills || null
+        });
+        recordActivity({
+          req,
+          actor: user,
+          actionType: 'Created',
+          description: `Added member "${member.name}" (${member.email}) to ${ctx.activeOrg.name}`,
+          target: { name: member.name, link: '/dashboard/people/', id: String(member.userId) }
+        });
+        return sendJson(res, 201, { ok: true, member });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
       }
     },
 
@@ -2912,6 +3596,7 @@ export function createApi(limiter) {
           target: { name: ctx.activeOrg.name, link: '/dashboard/people/', id: String(targetUserId) },
           after: body
         });
+        triggerAutomaticBackup({ entityType: 'orgs', orgId: ctx.activeOrg.id, userId: user.id });
         return sendJson(res, 200, { ok: true });
       } catch (err) {
         return sendJson(res, err.status || 403, { error: err.message });
@@ -2956,6 +3641,7 @@ export function createApi(limiter) {
         authorId: user.id,
         tags: Array.isArray(body.tags) ? body.tags : []
       });
+      triggerAutomaticBackup({ entityType: 'orgs', orgId: ctx.activeOrg.id, entityId: id, userId: user.id });
       return sendJson(res, 201, { ok: true, id });
     },
 
@@ -3018,6 +3704,7 @@ export function createApi(limiter) {
           description: `Recorded Organisational Memory (${record.category}): "${record.title}"`,
           target: { name: record.title, link: '/dashboard/memory/', id: record.id }
         });
+        triggerAutomaticBackup({ entityType: 'memory', orgId: scopeOrgId, entityId: record.id, userId: user.id });
         return sendJson(res, 201, { ok: true, record });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message, fieldErrors: err.fieldErrors || null });
@@ -3054,6 +3741,7 @@ export function createApi(limiter) {
             : `Edited memory record "${record.title}"`,
           target: { name: record.title, link: '/dashboard/memory/', id: record.id }
         });
+        triggerAutomaticBackup({ entityType: 'memory', orgId: scopeOrgId, entityId: record.id, userId: user.id });
         return sendJson(res, 200, { ok: true, record });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message, fieldErrors: err.fieldErrors || null });

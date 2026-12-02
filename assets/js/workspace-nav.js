@@ -59,6 +59,11 @@
 
   function initWorkspacesDropdown(sidebar) {
     if (!sidebar) return;
+    // Unify duplicate "Team Members" (/dashboard/team/) into "People & Teams" (/dashboard/people/)
+    sidebar.querySelectorAll('a[href="/dashboard/team/"], button#nav-team, [data-filter="team"]').forEach(function (dup) {
+      dup.hidden = true;
+      dup.style.display = 'none';
+    });
     var navEl = sidebar.querySelector('.dash-nav');
     if (!navEl || navEl.querySelector('.dash-nav-group[data-ws-group="workspaces-pages"]')) return;
 

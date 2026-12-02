@@ -50,6 +50,7 @@ export const config = {
     cloudUrl:
       process.env.CONVEX_URL ||
       process.env.NEXT_PUBLIC_CONVEX_URL ||
+      process.env.VITE_CONVEX_URL ||
       `https://${derivedConvexSlug}.convex.cloud`,
     siteUrl:
       process.env.CONVEX_SITE_URL ||
@@ -90,6 +91,23 @@ export const config = {
       process.env.CLOUDINARY_URL ||
       'cloudinary://764744472548129:QdPcOpYAS5_KDHWJNLCPYdtPvXM@dbay0ozoo',
     folder: process.env.CLOUDINARY_FOLDER || 'circuit-overseers-visit'
+  },
+
+  // ---------- Backup & Disaster Recovery ----------
+  backup: {
+    dir:
+      process.env.BACKUP_DIR ||
+      (process.env.VERCEL ? '/tmp/data/backups' : path.join(root, 'data', 'backups')),
+    cronSecret: (process.env.CRON_SECRET || process.env.BACKUP_CRON_SECRET || '').trim(),
+    stagingConvexUrl: (process.env.STAGING_CONVEX_URL || '').trim(),
+    s3: {
+      endpoint: (process.env.BACKUP_S3_ENDPOINT || '').trim(),
+      bucket: (process.env.BACKUP_S3_BUCKET || '').trim(),
+      region: (process.env.BACKUP_S3_REGION || 'auto').trim(),
+      accessKeyId: (process.env.BACKUP_S3_ACCESS_KEY_ID || '').trim(),
+      secretAccessKey: (process.env.BACKUP_S3_SECRET_ACCESS_KEY || '').trim(),
+      prefix: (process.env.BACKUP_S3_PREFIX || 'quantalflow-backups').trim()
+    }
   },
 
   // Failed sign-in attempts allowed per IP before a temporary lockout.
