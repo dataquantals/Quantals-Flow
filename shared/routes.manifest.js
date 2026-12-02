@@ -50,6 +50,7 @@ export const WORKSPACE_ROUTES = [
 
   // Dedicated child workspace modules mounted under /dashboard/<child>/
   { id: 'dashboard.notepad',   pattern: '/dashboard/notepad/',          shell: 'notepad',   childKey: 'notepad',   sourceFile: 'notepad/index.html',             markerId: 'admin-view-notes', auth: true },
+  { id: 'dashboard.todo',      pattern: '/dashboard/todo/',             shell: 'todo',      childKey: 'todo',      sourceFile: 'todo/index.html',                markerId: 'todo-app',         auth: true },
   { id: 'dashboard.knowledge', pattern: '/dashboard/knowledge/',        shell: 'knowledge', childKey: 'knowledge', sourceFile: 'knowledge/index.html',           markerId: 'km-app',           auth: true },
   { id: 'dashboard.documents', pattern: '/dashboard/documents/',        shell: 'documents', childKey: 'documents', sourceFile: 'documents/index.html',           markerId: 'docgen-app',       auth: true },
   { id: 'dashboard.os',        pattern: '/dashboard/os/',               shell: 'documents', childKey: 'os',        sourceFile: 'documents/index.html',           markerId: 'docgen-app',       auth: true, aliasOf: '/dashboard/documents/' },
@@ -96,6 +97,7 @@ export const WORKSPACE_ROUTES = [
  */
 export const LEGACY_ALIASES = {
   '/notepad/': '/dashboard/notepad/',
+  '/todo/': '/dashboard/todo/',
   '/knowledge/': '/dashboard/knowledge/',
   '/documents/': '/dashboard/documents/',
   '/leaf/': '/dashboard/leaf/',
@@ -124,6 +126,7 @@ export const PROTECTED_ROUTES = [
   '/invoice',
   '/receipt',
   '/notepad',
+  '/todo',
   '/knowledge',
   '/documents',
   '/os',

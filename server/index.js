@@ -242,6 +242,21 @@ export async function handleApi(req, res) {
   if (pathname === '/api/receipt/logo' && req.method === 'POST') return api.uploadReceiptLogoApi(req, res);
   if (pathname === '/api/notepad' && req.method === 'GET') return api.getNotepadApi(req, res);
   if (pathname === '/api/notepad' && req.method === 'PUT') return api.saveNotepadApi(req, res);
+  if (pathname === '/api/todos' && req.method === 'GET') return api.listTodosApi(req, res);
+  if (pathname === '/api/todos' && req.method === 'POST') return api.createTodoApi(req, res);
+  if (pathname === '/api/todos/settings' && req.method === 'PUT') return api.saveTodoSettingsApi(req, res);
+  if (pathname === '/api/todos/clear-completed' && req.method === 'POST') return api.clearCompletedTodosApi(req, res);
+  if (pathname === '/api/todos/reorder' && req.method === 'POST') return api.reorderTodosApi(req, res);
+  const todoToggleMatch = pathname.match(/^\/api\/todos\/([^/]+)\/toggle$/);
+  if (todoToggleMatch && req.method === 'POST') {
+    return api.toggleTodoApi(req, res, decodeURIComponent(todoToggleMatch[1]));
+  }
+  const todoItemMatch = pathname.match(/^\/api\/todos\/([^/]+)$/);
+  if (todoItemMatch) {
+    const todoId = decodeURIComponent(todoItemMatch[1]);
+    if (req.method === 'PATCH') return api.updateTodoApi(req, res, todoId);
+    if (req.method === 'DELETE') return api.deleteTodoApi(req, res, todoId);
+  }
   if (pathname === '/api/knowledge' && req.method === 'GET') return api.getKnowledgeHubApi(req, res);
   if (pathname === '/api/knowledge' && req.method === 'PUT') return api.saveKnowledgeHubApi(req, res);
   if (pathname === '/api/os' && req.method === 'GET') return api.getOsWorkspaceApi(req, res);

@@ -23,6 +23,7 @@ import {
   getSessionUser,
   getSessionUserWithConvexFallback,
   extractSessionToken,
+  verifySignedSessionToken,
   upsertLocalUserFromConvex,
   deleteSession,
   deleteSessionAsync,
@@ -73,6 +74,14 @@ import {
   saveUserReceipt,
   getUserNotepad,
   saveUserNotepad,
+  listUserTodos,
+  createUserTodo,
+  updateUserTodo,
+  toggleUserTodo,
+  deleteUserTodo,
+  clearCompletedUserTodos,
+  reorderUserTodos,
+  saveUserTodoSettings,
   getUserKnowledgeHub,
   saveUserKnowledgeHub,
   getKnowledgeEcosystemSnapshot,
@@ -113,6 +122,7 @@ import {
   syncOsWorkspaceToConvex,
   getCrmFromConvex,
   syncCrmToConvex,
+  syncBoardToConvex,
   createLeadInConvex
 } from './convex.js';
 import {
@@ -255,15 +265,12 @@ function validateRegistration(body) {
 export function createApi(limiter) {
   const loginLimiter = limiter;
 
-  // On any failed authenticated request, clear the client's session cookie so
-  // an idle-expired (or revoked/absolute-expired) session is immediately
-  // forgotten by the browser. The 401 that follows is then unambiguous: the
-  // next login starts from a clean slate. buildClearCookie is the one place a
-  // Max-Age is allowed, because a session cookie can't otherwise be removed.
+  // Only clear the session cookie when the token is provably invalid or
+  // expired — never wipe a valid signed cookie due to a transient Convex/DB blip.
   const auth = async (req, res) => {
     const token = extractSessionToken(req);
     const user = await getSessionUserWithConvexFallback(token);
-    if (!user && token && res) {
+    if (!user && token && res && !verifySignedSessionToken(token)) {
       res.setHeader('Set-Cookie', buildClearCookie());
     }
     return user;
@@ -971,7 +978,13 @@ export function createApi(limiter) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
       try {
-        const prevBoard = getBoardById(boardId, user.id);
+        let prevBoard = getBoardById(boardId, user.id);
+        if (!prevBoard) {
+          // On a cold serverless instance, hydrate from Convex first so local SQLite
+          // knows the authoritative Convex stateVersion and never resets version to 1
+          // (which Convex would reject with staleRejected: true).
+          prevBoard = await hydrateBoardFromConvex(boardId, user.id);
+        }
         const board = upsertBoard({
           id: boardId,
           userId: user.id,
@@ -981,7 +994,14 @@ export function createApi(limiter) {
           state: body.state !== undefined && typeof body.state === 'object' ? body.state : undefined,
           expectedVersion: body.expectedVersion !== undefined ? Number(body.expectedVersion) : undefined
         });
-        if (board?._convexSyncPromise) await board._convexSyncPromise;
+        if (board?._convexSyncPromise) {
+          const syncRes = await board._convexSyncPromise;
+          if (syncRes && syncRes.staleRejected) {
+            const nextVer = Math.max(Number(board.version || 1), Number(syncRes.stateVersion || syncRes.version || 1)) + 1;
+            const retryBoard = { ...board, version: nextVer };
+            await syncBoardToConvex(retryBoard, user.id);
+          }
+        }
         cacheDel(`boards:${user.id}:all`).catch(() => {});
         cacheDel(`boards:${user.id}:starred`).catch(() => {});
         indexBoardInRedis(user.id, board).catch(() => {});
@@ -2270,6 +2290,112 @@ export function createApi(limiter) {
       try {
         const result = await saveUserNotepad(user.id, body && body.notes);
         triggerAutomaticBackup({ entityType: 'notepads', userId: user.id });
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    },
+
+    /** GET /api/todos */
+    async listTodosApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      try {
+        const data = await listUserTodos(user.id);
+        return sendJson(res, 200, { success: true, ...data });
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: err.message || 'Failed to load tasks.' });
+      }
+    },
+
+    /** POST /api/todos */
+    async createTodoApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body;
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const result = await createUserTodo(user.id, body || {});
+        return sendJson(res, 201, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    },
+
+    /** PATCH /api/todos/:id */
+    async updateTodoApi(req, res, todoId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body;
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const result = await updateUserTodo(user.id, todoId, body || {});
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    },
+
+    /** POST /api/todos/:id/toggle */
+    async toggleTodoApi(req, res, todoId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body;
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const result = await toggleUserTodo(user.id, todoId, body || {});
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    },
+
+    /** DELETE /api/todos/:id */
+    async deleteTodoApi(req, res, todoId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      try {
+        const result = await deleteUserTodo(user.id, todoId);
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    },
+
+    /** POST /api/todos/clear-completed */
+    async clearCompletedTodosApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      try {
+        const result = await clearCompletedUserTodos(user.id);
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: err.message });
+      }
+    },
+
+    /** POST /api/todos/reorder */
+    async reorderTodosApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body;
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const result = await reorderUserTodos(user.id, body && body.orderedIds);
+        return sendJson(res, 200, { success: true, ...result });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    },
+
+    /** PUT /api/todos/settings */
+    async saveTodoSettingsApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body;
+      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      try {
+        const result = await saveUserTodoSettings(user.id, body || {});
         return sendJson(res, 200, { success: true, ...result });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });

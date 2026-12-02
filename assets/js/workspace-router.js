@@ -27,6 +27,7 @@
     { id: 'dashboard.projects',      path: '/dashboard/projects/',         shell: 'dashboard', filter: 'all' },
     { id: 'dashboard.projectDetail', path: '/dashboard/projects/:projectId/', shell: 'dashboard', filter: 'project', params: { projectId: 'id' } },
     { id: 'dashboard.notepad',       path: '/dashboard/notepad/',          shell: 'notepad',   markerId: 'admin-view-notes' },
+    { id: 'dashboard.todo',          path: '/dashboard/todo/',             shell: 'todo',      markerId: 'todo-app' },
     { id: 'dashboard.knowledge',     path: '/dashboard/knowledge/',        shell: 'knowledge', markerId: 'km-app' },
     { id: 'dashboard.documents',     path: '/dashboard/documents/',        shell: 'documents', markerId: 'docgen-app' },
     { id: 'dashboard.leaf',          path: '/dashboard/leaf/',             shell: 'leaf',      markerId: 'leaf-app' },
@@ -42,6 +43,7 @@
 
   var LEGACY_ALIASES = {
     '/notepad/': '/dashboard/notepad/',
+    '/todo/': '/dashboard/todo/',
     '/knowledge/': '/dashboard/knowledge/',
     '/documents/': '/dashboard/documents/',
     '/leaf/': '/dashboard/leaf/',
@@ -74,6 +76,7 @@
     { match: /html2pdf\.bundle\.min\.js/i, globalCheck: function () { return typeof window.html2pdf !== 'undefined'; } },
     { match: /notepad-page\.js/i,          globalCheck: function () { return Boolean(window.ConvexNotes); } },
     { match: /\/assets\/js\/notepad\.js/i, globalCheck: function () { return typeof window.initNotepad === 'function'; }, reinit: function () { window.initNotepad(); } },
+    { match: /\/assets\/js\/todo\.js/i,    globalCheck: function () { return typeof window.initTodoWorkspace === 'function'; }, reinit: function () { window.initTodoWorkspace(); } },
     { match: /\/assets\/js\/knowledge-data\.js/i, globalCheck: function () { return typeof window.QFKnowledgeSeed !== 'undefined'; } },
     { match: /\/assets\/js\/knowledge\.js/i, globalCheck: function () { return typeof window.initKnowledgeHub === 'function'; }, reinit: function () { window.initKnowledgeHub(); } },
     { match: /\/assets\/js\/documents\.js/i, globalCheck: function () { return typeof window.initDocumentGeneration === 'function'; }, reinit: function () { window.initDocumentGeneration(); } },

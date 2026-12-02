@@ -773,5 +773,45 @@ export default defineSchema({
   })
     .index('by_log_id', ['logId'])
     .index('by_created', ['createdAt'])
-    .index('by_operation', ['operationType'])
+    .index('by_operation', ['operationType']),
+
+  /* ------------------------------------------------------------------ *
+   * To-do List & Pomodoro Workspace (per-user isolated tasks & settings)
+   * ------------------------------------------------------------------ */
+  todos: defineTable({
+    userId: v.string(),
+    todoId: v.string(),
+    title: v.string(),
+    notes: v.string(),
+    due: v.string(),
+    time: v.string(),
+    prio: v.string(), // 'high' | 'med' | 'low'
+    list: v.string(),
+    repeat: v.string(), // '' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
+    remind: v.array(v.number()),
+    custom: v.string(),
+    alert: v.string(), // 'ring' | 'quiet' | 'app'
+    sound: v.string(),
+    done: v.boolean(),
+    doneAt: v.number(),
+    doneCount: v.optional(v.number()),
+    snooze: v.number(),
+    firedJson: v.string(),
+    est: v.optional(v.number()),
+    pomos: v.optional(v.number()),
+    position: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_userId', ['userId'])
+    .index('by_user_todo', ['userId', 'todoId']),
+
+  userTodoSettings: defineTable({
+    userId: v.string(),
+    lists: v.array(v.string()),
+    sound: v.boolean(),
+    pomoJson: v.string(),
+    updatedAt: v.number()
+  })
+    .index('by_userId', ['userId'])
 });

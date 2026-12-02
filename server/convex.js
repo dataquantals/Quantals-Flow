@@ -733,6 +733,136 @@ export async function getNotepadFromConvex(userId) {
 }
 
 /* ------------------------------------------------------------------ *
+ * To-do List & Pomodoro (todos + userTodoSettings)
+ * ------------------------------------------------------------------ */
+
+export async function listTodosFromConvex(userId) {
+  if (!userId || config.isTest) return null;
+  let best = null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const doc = await convexQuery('todos:listTodos', { userId: uid });
+    if (!doc || !Array.isArray(doc.tasks)) continue;
+    const candidate = {
+      tasks: doc.tasks,
+      lists: Array.isArray(doc.lists) ? doc.lists : ['General', 'Work', 'Teaching', 'Business'],
+      sound: doc.sound !== false,
+      pomo: doc.pomo || null,
+      updatedAt: Number(doc.updatedAt || 0)
+    };
+    if (!best || candidate.updatedAt > best.updatedAt || (candidate.tasks.length > best.tasks.length && candidate.updatedAt === best.updatedAt)) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+export function createTodoInConvex(userId, todo) {
+  if (!userId || !todo || config.isTest) return Promise.resolve(null);
+  return convexMutation('todos:createTodo', {
+    userId: resolveConvexUserId(userId),
+    todoId: String(todo.id),
+    title: String(todo.title || ''),
+    notes: String(todo.notes || ''),
+    due: String(todo.due || ''),
+    time: String(todo.time || ''),
+    prio: String(todo.prio || 'med'),
+    list: String(todo.list || 'General'),
+    repeat: String(todo.repeat || ''),
+    remind: Array.isArray(todo.remind) ? todo.remind.map(Number) : [],
+    custom: String(todo.custom || ''),
+    alert: String(todo.alert || 'ring'),
+    sound: String(todo.sound || 'bell'),
+    done: Boolean(todo.done),
+    doneAt: Number(todo.doneAt || 0),
+    doneCount: Number(todo.doneCount || 0),
+    snooze: Number(todo.snooze || 0),
+    firedJson: JSON.stringify(todo.fired || {}),
+    est: Number(todo.est || 0),
+    pomos: Number(todo.pomos || 0),
+    position: Number(todo.position || 0),
+    createdAt: Number(todo.createdAt || Date.now()),
+    updatedAt: Number(todo.updatedAt || Date.now())
+  });
+}
+
+export function updateTodoInConvex(userId, todoId, patch) {
+  if (!userId || !todoId || !patch || config.isTest) return Promise.resolve(null);
+  const args = {
+    userId: resolveConvexUserId(userId),
+    todoId: String(todoId),
+    updatedAt: Number(patch.updatedAt || Date.now())
+  };
+  if (patch.title !== undefined) args.title = String(patch.title);
+  if (patch.notes !== undefined) args.notes = String(patch.notes);
+  if (patch.due !== undefined) args.due = String(patch.due);
+  if (patch.time !== undefined) args.time = String(patch.time);
+  if (patch.prio !== undefined) args.prio = String(patch.prio);
+  if (patch.list !== undefined) args.list = String(patch.list);
+  if (patch.repeat !== undefined) args.repeat = String(patch.repeat);
+  if (patch.remind !== undefined) args.remind = Array.isArray(patch.remind) ? patch.remind.map(Number) : [];
+  if (patch.custom !== undefined) args.custom = String(patch.custom);
+  if (patch.alert !== undefined) args.alert = String(patch.alert);
+  if (patch.sound !== undefined) args.sound = String(patch.sound);
+  if (patch.done !== undefined) args.done = Boolean(patch.done);
+  if (patch.doneAt !== undefined) args.doneAt = Number(patch.doneAt || 0);
+  if (patch.doneCount !== undefined) args.doneCount = Number(patch.doneCount || 0);
+  if (patch.snooze !== undefined) args.snooze = Number(patch.snooze || 0);
+  if (patch.fired !== undefined) args.firedJson = JSON.stringify(patch.fired || {});
+  if (patch.est !== undefined) args.est = Number(patch.est || 0);
+  if (patch.pomos !== undefined) args.pomos = Number(patch.pomos || 0);
+  if (patch.position !== undefined) args.position = Number(patch.position || 0);
+  return convexMutation('todos:updateTodo', args);
+}
+
+export function toggleTodoInConvex(userId, todoId, opts) {
+  if (!userId || !todoId || config.isTest) return Promise.resolve(null);
+  const args = {
+    userId: resolveConvexUserId(userId),
+    todoId: String(todoId),
+    done: Boolean(opts && opts.done),
+    doneAt: Number((opts && opts.doneAt) || 0),
+    updatedAt: Number((opts && opts.updatedAt) || Date.now())
+  };
+  if (opts && opts.nextDue) args.nextDue = String(opts.nextDue);
+  if (opts && opts.fired !== undefined) args.firedJson = JSON.stringify(opts.fired || {});
+  return convexMutation('todos:toggleTodo', args);
+}
+
+export function deleteTodoInConvex(userId, todoId) {
+  if (!userId || !todoId || config.isTest) return Promise.resolve(null);
+  return convexMutation('todos:deleteTodo', {
+    userId: resolveConvexUserId(userId),
+    todoId: String(todoId)
+  });
+}
+
+export function clearCompletedTodosInConvex(userId) {
+  if (!userId || config.isTest) return Promise.resolve(null);
+  return convexMutation('todos:clearCompletedTodos', {
+    userId: resolveConvexUserId(userId)
+  });
+}
+
+export function reorderTodosInConvex(userId, orderedIds) {
+  if (!userId || !Array.isArray(orderedIds) || config.isTest) return Promise.resolve(null);
+  return convexMutation('todos:reorderTodos', {
+    userId: resolveConvexUserId(userId),
+    orderedIds: orderedIds.map(String)
+  });
+}
+
+export function saveTodoSettingsInConvex(userId, settings) {
+  if (!userId || !settings || config.isTest) return Promise.resolve(null);
+  return convexMutation('todos:saveSettings', {
+    userId: resolveConvexUserId(userId),
+    lists: Array.isArray(settings.lists) ? settings.lists.map(String) : ['General', 'Work', 'Teaching', 'Business'],
+    sound: settings.sound !== false,
+    pomoJson: JSON.stringify(settings.pomo || {}),
+    updatedAt: Number(settings.updatedAt || Date.now())
+  });
+}
+
+/* ------------------------------------------------------------------ *
  * Leaf Workspace (leafWorkspaces)
  * ------------------------------------------------------------------ */
 

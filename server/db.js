@@ -29,6 +29,14 @@ import {
   getReceiptFromConvex,
   syncNotepadToConvex,
   getNotepadFromConvex,
+  listTodosFromConvex,
+  createTodoInConvex,
+  updateTodoInConvex,
+  toggleTodoInConvex,
+  deleteTodoInConvex,
+  clearCompletedTodosInConvex,
+  reorderTodosInConvex,
+  saveTodoSettingsInConvex,
   registerConvexUserResolver
 } from './convex.js';
 
@@ -893,9 +901,9 @@ export function purgeExpiredSessions(now = Date.now()) {
     /* table not created yet on an older database */
   }
   try {
-    // Idle-expired rows: last_activity older than the rolling window. The
-    // constant lives in auth.js (IDLE_TIMEOUT_MS); keep them in sync.
-    changes += db.prepare('DELETE FROM sessions WHERE last_activity <= ?').run(now - 600000).changes;
+    // Idle-expired rows: last_activity older than the rolling window (24h default, synced with auth.js IDLE_TIMEOUT_MS).
+    const idleMs = Math.max(60 * 60 * 1000, Number(process.env.SESSION_IDLE_TIMEOUT_MS || 24 * 60 * 60 * 1000));
+    changes += db.prepare('DELETE FROM sessions WHERE last_activity IS NOT NULL AND last_activity > 0 AND last_activity <= ?').run(now - idleMs).changes;
   } catch {
     /* column may not exist on an older schema */
   }
@@ -1801,6 +1809,416 @@ export async function saveUserNotepad(userId, notes) {
   }
 
   return { updatedAt: now, convexSynced };
+}
+
+/* ---------- To-do List & Pomodoro (per-user isolated tasks & settings) ---------- */
+
+const DEFAULT_TODO_LISTS = ['General', 'Work', 'Teaching', 'Business'];
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_todos (
+    id          TEXT    NOT NULL,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT    NOT NULL,
+    notes       TEXT    NOT NULL DEFAULT '',
+    due         TEXT    NOT NULL DEFAULT '',
+    time        TEXT    NOT NULL DEFAULT '',
+    prio        TEXT    NOT NULL DEFAULT 'med',
+    list        TEXT    NOT NULL DEFAULT 'General',
+    repeat      TEXT    NOT NULL DEFAULT '',
+    remind_json TEXT    NOT NULL DEFAULT '[]',
+    custom      TEXT    NOT NULL DEFAULT '',
+    alert       TEXT    NOT NULL DEFAULT 'ring',
+    sound       TEXT    NOT NULL DEFAULT 'bell',
+    done        INTEGER NOT NULL DEFAULT 0,
+    done_at     INTEGER NOT NULL DEFAULT 0,
+    done_count  INTEGER NOT NULL DEFAULT 0,
+    snooze      INTEGER NOT NULL DEFAULT 0,
+    fired_json  TEXT    NOT NULL DEFAULT '{}',
+    est         INTEGER NOT NULL DEFAULT 0,
+    pomos       INTEGER NOT NULL DEFAULT 0,
+    position    INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_user_todos_user ON user_todos(user_id, position, created_at);
+
+  CREATE TABLE IF NOT EXISTS user_todo_settings (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    lists_json TEXT    NOT NULL DEFAULT '["General","Work","Teaching","Business"]',
+    sound      INTEGER NOT NULL DEFAULT 1,
+    pomo_json  TEXT    NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL
+  );
+`);
+
+function mapTodoRow(r) {
+  let remind = [];
+  let fired = {};
+  try { const a = JSON.parse(r.remind_json || '[]'); if (Array.isArray(a)) remind = a.map(Number); } catch {}
+  try { const f = JSON.parse(r.fired_json || '{}'); if (f && typeof f === 'object') fired = f; } catch {}
+  return {
+    id: r.id,
+    title: r.title,
+    notes: r.notes || '',
+    due: r.due || '',
+    time: r.time || '',
+    prio: r.prio || 'med',
+    list: r.list || DEFAULT_TODO_LISTS[0],
+    repeat: r.repeat || '',
+    remind,
+    custom: r.custom || '',
+    alert: r.alert || 'ring',
+    sound: r.sound || 'bell',
+    done: Boolean(r.done),
+    doneAt: Number(r.done_at || 0),
+    doneCount: Number(r.done_count || 0),
+    snooze: Number(r.snooze || 0),
+    fired,
+    est: Number(r.est || 0),
+    pomos: Number(r.pomos || 0),
+    position: Number(r.position || 0),
+    createdAt: Number(r.created_at || 0),
+    updatedAt: Number(r.updated_at || 0)
+  };
+}
+
+function upsertLocalTodo(userId, t) {
+  db.prepare(`
+    INSERT INTO user_todos (
+      id, user_id, title, notes, due, time, prio, list, repeat, remind_json,
+      custom, alert, sound, done, done_at, done_count, snooze, fired_json,
+      est, pomos, position, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, id) DO UPDATE SET
+      title = excluded.title,
+      notes = excluded.notes,
+      due = excluded.due,
+      time = excluded.time,
+      prio = excluded.prio,
+      list = excluded.list,
+      repeat = excluded.repeat,
+      remind_json = excluded.remind_json,
+      custom = excluded.custom,
+      alert = excluded.alert,
+      sound = excluded.sound,
+      done = excluded.done,
+      done_at = excluded.done_at,
+      done_count = excluded.done_count,
+      snooze = excluded.snooze,
+      fired_json = excluded.fired_json,
+      est = excluded.est,
+      pomos = excluded.pomos,
+      position = excluded.position,
+      updated_at = excluded.updated_at
+  `).run(
+    String(t.id),
+    userId,
+    String(t.title || ''),
+    String(t.notes || ''),
+    String(t.due || ''),
+    String(t.time || ''),
+    String(t.prio || 'med'),
+    String(t.list || DEFAULT_TODO_LISTS[0]),
+    String(t.repeat || ''),
+    JSON.stringify(Array.isArray(t.remind) ? t.remind.map(Number) : []),
+    String(t.custom || ''),
+    String(t.alert || 'ring'),
+    String(t.sound || 'bell'),
+    t.done ? 1 : 0,
+    Number(t.doneAt || 0),
+    Number(t.doneCount || 0),
+    Number(t.snooze || 0),
+    JSON.stringify(t.fired || {}),
+    Number(t.est || 0),
+    Number(t.pomos || 0),
+    Number(t.position || 0),
+    Number(t.createdAt || Date.now()),
+    Number(t.updatedAt || Date.now())
+  );
+}
+
+export async function listUserTodos(userId) {
+  if (userId == null) throw forbidden();
+  const rows = db.prepare('SELECT * FROM user_todos WHERE user_id = ? ORDER BY position ASC, created_at ASC').all(userId);
+  const localTasks = rows.map(mapTodoRow);
+  const setRow = db.prepare('SELECT lists_json, sound, pomo_json, updated_at FROM user_todo_settings WHERE user_id = ?').get(userId);
+
+  let localLists = DEFAULT_TODO_LISTS;
+  let localSound = true;
+  let localPomo = null;
+  let localUpdatedAt = localTasks.reduce((m, t) => Math.max(m, t.updatedAt || 0), 0);
+
+  if (setRow) {
+    try { const l = JSON.parse(setRow.lists_json); if (Array.isArray(l) && l.length) localLists = l; } catch {}
+    localSound = Boolean(setRow.sound);
+    try { const p = JSON.parse(setRow.pomo_json); if (p && typeof p === 'object' && Object.keys(p).length) localPomo = p; } catch {}
+    localUpdatedAt = Math.max(localUpdatedAt, Number(setRow.updated_at || 0));
+  }
+
+  if (!config.isTest) {
+    try {
+      const remote = await listTodosFromConvex(userId);
+      if (remote && (remote.updatedAt > localUpdatedAt || (localTasks.length === 0 && remote.tasks.length > 0))) {
+        db.prepare('DELETE FROM user_todos WHERE user_id = ?').run(userId);
+        for (const t of remote.tasks) upsertLocalTodo(userId, t);
+        db.prepare(`
+          INSERT INTO user_todo_settings (user_id, lists_json, sound, pomo_json, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            lists_json = excluded.lists_json,
+            sound = excluded.sound,
+            pomo_json = excluded.pomo_json,
+            updated_at = excluded.updated_at
+        `).run(
+          userId,
+          JSON.stringify(remote.lists || DEFAULT_TODO_LISTS),
+          remote.sound !== false ? 1 : 0,
+          JSON.stringify(remote.pomo || {}),
+          Number(remote.updatedAt || Date.now())
+        );
+        return {
+          tasks: remote.tasks,
+          lists: remote.lists || DEFAULT_TODO_LISTS,
+          sound: remote.sound !== false,
+          pomo: remote.pomo || null,
+          updatedAt: Number(remote.updatedAt || Date.now())
+        };
+      }
+    } catch (err) {
+      console.warn('[db] listTodosFromConvex fallback to local SQLite:', err.message);
+    }
+  }
+
+  return {
+    tasks: localTasks,
+    lists: localLists,
+    sound: localSound,
+    pomo: localPomo,
+    updatedAt: localUpdatedAt
+  };
+}
+
+export async function createUserTodo(userId, payload) {
+  if (userId == null) throw forbidden();
+  const title = String((payload && payload.title) || '').trim();
+  if (!title) {
+    const err = new Error('Task title is required.');
+    err.status = 400;
+    throw err;
+  }
+  const now = Date.now();
+  const maxRow = db.prepare('SELECT COALESCE(MAX(position), -1) AS mp FROM user_todos WHERE user_id = ?').get(userId);
+  const nextPos = Number(maxRow ? maxRow.mp : -1) + 1;
+
+  const todo = {
+    id: String((payload && payload.id) || ('td_' + crypto.randomBytes(6).toString('hex'))),
+    title,
+    notes: String((payload && payload.notes) || ''),
+    due: String((payload && payload.due) || ''),
+    time: String((payload && payload.time) || ''),
+    prio: ['high', 'med', 'low'].includes(payload && payload.prio) ? payload.prio : 'med',
+    list: String((payload && payload.list) || DEFAULT_TODO_LISTS[0]),
+    repeat: String((payload && payload.repeat) || ''),
+    remind: Array.isArray(payload && payload.remind) ? payload.remind.map(Number) : [],
+    custom: String((payload && payload.custom) || ''),
+    alert: String((payload && payload.alert) || 'ring'),
+    sound: String((payload && payload.sound) || 'bell'),
+    done: Boolean(payload && payload.done),
+    doneAt: Number((payload && payload.doneAt) || 0),
+    doneCount: Number((payload && payload.doneCount) || 0),
+    snooze: Number((payload && payload.snooze) || 0),
+    fired: (payload && payload.fired && typeof payload.fired === 'object') ? payload.fired : {},
+    est: Number((payload && payload.est) || 0),
+    pomos: Number((payload && payload.pomos) || 0),
+    position: payload && payload.position != null ? Number(payload.position) : nextPos,
+    createdAt: now,
+    updatedAt: now
+  };
+
+  upsertLocalTodo(userId, todo);
+
+  let convexSynced = false;
+  try {
+    const res = await createTodoInConvex(userId, todo);
+    convexSynced = Boolean(res && res.id);
+  } catch (err) {
+    console.warn('[db] createTodoInConvex failed:', err.message);
+  }
+  return { task: todo, convexSynced };
+}
+
+export async function updateUserTodo(userId, todoId, patch) {
+  if (userId == null) throw forbidden();
+  const existingRow = db.prepare('SELECT * FROM user_todos WHERE user_id = ? AND id = ?').get(userId, String(todoId));
+  if (!existingRow) {
+    const err = new Error('Task not found.');
+    err.status = 404;
+    throw err;
+  }
+  const existing = mapTodoRow(existingRow);
+  const now = Date.now();
+  const updated = { ...existing, updatedAt: now };
+
+  if (patch.title !== undefined) {
+    const trimmed = String(patch.title).trim();
+    if (!trimmed) {
+      const err = new Error('Task title is required.');
+      err.status = 400;
+      throw err;
+    }
+    updated.title = trimmed;
+  }
+  if (patch.notes !== undefined) updated.notes = String(patch.notes);
+  if (patch.due !== undefined) updated.due = String(patch.due);
+  if (patch.time !== undefined) updated.time = String(patch.time);
+  if (patch.prio !== undefined) updated.prio = ['high', 'med', 'low'].includes(patch.prio) ? patch.prio : updated.prio;
+  if (patch.list !== undefined) updated.list = String(patch.list);
+  if (patch.repeat !== undefined) updated.repeat = String(patch.repeat);
+  if (patch.remind !== undefined) updated.remind = Array.isArray(patch.remind) ? patch.remind.map(Number) : [];
+  if (patch.custom !== undefined) updated.custom = String(patch.custom);
+  if (patch.alert !== undefined) updated.alert = String(patch.alert);
+  if (patch.sound !== undefined) updated.sound = String(patch.sound);
+  if (patch.done !== undefined) updated.done = Boolean(patch.done);
+  if (patch.doneAt !== undefined) updated.doneAt = Number(patch.doneAt || 0);
+  if (patch.doneCount !== undefined) updated.doneCount = Number(patch.doneCount || 0);
+  if (patch.snooze !== undefined) updated.snooze = Number(patch.snooze || 0);
+  if (patch.fired !== undefined) updated.fired = (patch.fired && typeof patch.fired === 'object') ? patch.fired : {};
+  if (patch.est !== undefined) updated.est = Number(patch.est || 0);
+  if (patch.pomos !== undefined) updated.pomos = Number(patch.pomos || 0);
+  if (patch.position !== undefined) updated.position = Number(patch.position || 0);
+
+  upsertLocalTodo(userId, updated);
+
+  let convexSynced = false;
+  try {
+    const res = await updateTodoInConvex(userId, todoId, { ...patch, updatedAt: now });
+    convexSynced = Boolean(res && res.id);
+  } catch (err) {
+    console.warn('[db] updateTodoInConvex failed:', err.message);
+  }
+  return { task: updated, convexSynced };
+}
+
+export async function toggleUserTodo(userId, todoId, opts) {
+  if (userId == null) throw forbidden();
+  const existingRow = db.prepare('SELECT * FROM user_todos WHERE user_id = ? AND id = ?').get(userId, String(todoId));
+  if (!existingRow) {
+    const err = new Error('Task not found.');
+    err.status = 404;
+    throw err;
+  }
+  const existing = mapTodoRow(existingRow);
+  const now = Date.now();
+  const done = Boolean(opts && opts.done);
+  const nextDue = opts && opts.nextDue ? String(opts.nextDue) : '';
+
+  const updated = { ...existing, updatedAt: now };
+  if (done && nextDue) {
+    updated.due = nextDue;
+    updated.fired = {};
+    updated.snooze = 0;
+    updated.doneCount = (existing.doneCount || 0) + 1;
+  } else {
+    updated.done = done;
+    updated.doneAt = done ? Number((opts && opts.doneAt) || now) : 0;
+    if (opts && opts.fired !== undefined) updated.fired = opts.fired || {};
+  }
+
+  upsertLocalTodo(userId, updated);
+
+  let convexSynced = false;
+  try {
+    const res = await toggleTodoInConvex(userId, todoId, {
+      done,
+      doneAt: updated.doneAt,
+      nextDue: nextDue || undefined,
+      fired: updated.fired,
+      updatedAt: now
+    });
+    convexSynced = Boolean(res && res.id);
+  } catch (err) {
+    console.warn('[db] toggleTodoInConvex failed:', err.message);
+  }
+  return { task: updated, convexSynced };
+}
+
+export async function deleteUserTodo(userId, todoId) {
+  if (userId == null) throw forbidden();
+  const info = db.prepare('DELETE FROM user_todos WHERE user_id = ? AND id = ?').run(userId, String(todoId));
+  let convexSynced = false;
+  try {
+    const res = await deleteTodoInConvex(userId, todoId);
+    convexSynced = Boolean(res);
+  } catch (err) {
+    console.warn('[db] deleteTodoInConvex failed:', err.message);
+  }
+  return { deleted: info.changes > 0, id: String(todoId), convexSynced };
+}
+
+export async function clearCompletedUserTodos(userId) {
+  if (userId == null) throw forbidden();
+  const info = db.prepare('DELETE FROM user_todos WHERE user_id = ? AND done = 1').run(userId);
+  let convexSynced = false;
+  try {
+    const res = await clearCompletedTodosInConvex(userId);
+    convexSynced = Boolean(res);
+  } catch (err) {
+    console.warn('[db] clearCompletedTodosInConvex failed:', err.message);
+  }
+  return { cleared: info.changes, convexSynced };
+}
+
+export async function reorderUserTodos(userId, orderedIds) {
+  if (userId == null) throw forbidden();
+  if (!Array.isArray(orderedIds)) {
+    const err = new Error('orderedIds must be an array.');
+    err.status = 400;
+    throw err;
+  }
+  const now = Date.now();
+  const stmt = db.prepare('UPDATE user_todos SET position = ?, updated_at = ? WHERE user_id = ? AND id = ?');
+  for (let i = 0; i < orderedIds.length; i++) {
+    stmt.run(i, now, userId, String(orderedIds[i]));
+  }
+  let convexSynced = false;
+  try {
+    const res = await reorderTodosInConvex(userId, orderedIds);
+    convexSynced = Boolean(res);
+  } catch (err) {
+    console.warn('[db] reorderTodosInConvex failed:', err.message);
+  }
+  return { reordered: orderedIds.length, convexSynced };
+}
+
+export async function saveUserTodoSettings(userId, settings) {
+  if (userId == null) throw forbidden();
+  const now = Date.now();
+  const lists = Array.isArray(settings && settings.lists) && settings.lists.length
+    ? settings.lists.map((s) => String(s).trim()).filter(Boolean)
+    : DEFAULT_TODO_LISTS;
+  const sound = settings && settings.sound !== undefined ? Boolean(settings.sound) : true;
+  const pomo = (settings && settings.pomo && typeof settings.pomo === 'object') ? settings.pomo : {};
+
+  db.prepare(`
+    INSERT INTO user_todo_settings (user_id, lists_json, sound, pomo_json, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      lists_json = excluded.lists_json,
+      sound = excluded.sound,
+      pomo_json = excluded.pomo_json,
+      updated_at = excluded.updated_at
+  `).run(userId, JSON.stringify(lists), sound ? 1 : 0, JSON.stringify(pomo), now);
+
+  let convexSynced = false;
+  try {
+    const res = await saveTodoSettingsInConvex(userId, { lists, sound, pomo, updatedAt: now });
+    convexSynced = Boolean(res && (res.id || res.updatedAt));
+  } catch (err) {
+    console.warn('[db] saveTodoSettingsInConvex failed:', err.message);
+  }
+  return { lists, sound, pomo, updatedAt: now, convexSynced };
 }
 
 /* ==========================================================================

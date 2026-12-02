@@ -29,6 +29,7 @@ import type * as projectPlanning from "../projectPlanning.js";
 import type * as quotations from "../quotations.js";
 import type * as receipts from "../receipts.js";
 import type * as sessions from "../sessions.js";
+import type * as todos from "../todos.js";
 import type * as userFiles from "../userFiles.js";
 import type * as users from "../users.js";
 
@@ -60,6 +61,7 @@ declare const fullApi: ApiFromModules<{
   quotations: typeof quotations;
   receipts: typeof receipts;
   sessions: typeof sessions;
+  todos: typeof todos;
   userFiles: typeof userFiles;
   users: typeof users;
 }>;

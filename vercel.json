@@ -8,6 +8,8 @@
     { "source": "/app/(.*)", "destination": "/app/index.html" },
     { "source": "/dashboard/notepad", "destination": "/notepad/index.html" },
     { "source": "/dashboard/notepad/", "destination": "/notepad/index.html" },
+    { "source": "/dashboard/todo", "destination": "/todo/index.html" },
+    { "source": "/dashboard/todo/", "destination": "/todo/index.html" },
     { "source": "/dashboard/quotation", "destination": "/quotation/index.html" },
     { "source": "/dashboard/quotation/", "destination": "/quotation/index.html" },
     { "source": "/dashboard/invoice", "destination": "/invoice/index.html" },
