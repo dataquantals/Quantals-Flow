@@ -101,11 +101,16 @@
       })
       .catch(function () {});
 
-    // Hydrate topbar Profile avatar & name on every workspace page consistently
-    fetch('/api/auth/me', { credentials: 'same-origin' })
-      .then(function (r) { return r.ok ? r.json() : null; })
+    // Hydrate topbar Profile avatar & name on every workspace page consistently (deduplicated via QFLazy)
+    var mePromise = window.__qfUser
+      ? Promise.resolve({ user: window.__qfUser })
+      : (window.QFLazy && typeof window.QFLazy.fetchJSON === 'function'
+          ? window.QFLazy.fetchJSON('/api/auth/me', { ttlMs: 30000 }).catch(function () { return null; })
+          : fetch('/api/auth/me', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }));
+    mePromise
       .then(function (d) {
         if (!d || !d.user) return;
+        window.__qfUser = d.user;
         var u = d.user;
         var name = (u.name && u.name.trim()) ? u.name.trim() : (u.email || 'Profile');
         var nameEl = document.getElementById('dash-profile-name');

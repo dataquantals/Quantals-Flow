@@ -35,8 +35,10 @@
       renderUserInFooter(window.__qfUser, footer);
       return;
     }
-    fetch('/api/auth/me', { credentials: 'same-origin' })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    var meReq = window.QFLazy && typeof window.QFLazy.fetchJSON === 'function'
+      ? window.QFLazy.fetchJSON('/api/auth/me', { ttlMs: 30000 }).catch(function () { return null; })
+      : fetch('/api/auth/me', { credentials: 'same-origin' }).then(function (res) { return res.ok ? res.json() : null; });
+    meReq
       .then(function (data) {
         if (data && data.user) {
           window.__qfUser = data.user;

@@ -10,15 +10,31 @@
   function initLeafWorkspace() {
     var root = document.getElementById('leaf-app');
     if (!root || root.dataset.leafBound === '1') return;
+    // Cleanly tear down any previous Leaf instance before binding a new DOM tree
+    if (typeof window.__qfTeardownLeaf === 'function') {
+      try { window.__qfTeardownLeaf(); } catch (e) {}
+    }
     root.dataset.leafBound = '1';
+
+    var cleanups = [];
+    var isDestroyed = false;
+    function addGlobalListener(target, type, handler, opts) {
+      target.addEventListener(type, handler, opts);
+      cleanups.push(function () {
+        try { target.removeEventListener(type, handler, opts); } catch (e) {}
+      });
+    }
 
     var $ = function (s, r) { return (r || root).querySelector(s); };
     var $$ = function (s, r) { return Array.prototype.slice.call((r || root).querySelectorAll(s)); };
     var ic = function (n) { return '<i data-lucide="' + n + '"></i>'; };
-    var icons = function () {
-      if (window.lucide && typeof window.lucide.createIcons === 'function') {
-        try { window.lucide.createIcons(); } catch (e) {}
-      }
+    var batchingRender = false;
+    var icons = function (scope) {
+      if (batchingRender) return;
+      if (!window.lucide || typeof window.lucide.createIcons !== 'function') return;
+      var target = scope || root;
+      if (target && !target.querySelector('[data-lucide]')) return;
+      try { window.lucide.createIcons(); } catch (e) {}
     };
     var esc = function (s) {
       return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -82,12 +98,24 @@
         .catch(function () {});
     }
 
-    var authReadyPromise = fetch('/api/auth/me', { credentials: 'same-origin' })
-      .then(function (r) {
-        if (r.status === 401) { window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/')); return null; }
-        return r.ok ? r.json() : null;
-      })
+    var authReadyPromise = (
+      window.__qfUser
+        ? Promise.resolve({ user: window.__qfUser })
+        : (window.QFLazy && typeof window.QFLazy.fetchJSON === 'function'
+            ? window.QFLazy.fetchJSON('/api/auth/me', { ttlMs: 30000 }).catch(function (err) {
+                if (err && err.status === 401) {
+                  window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/'));
+                }
+                return null;
+              })
+            : fetch('/api/auth/me', { credentials: 'same-origin' })
+                .then(function (r) {
+                  if (r.status === 401) { window.location.replace('/login/?next=' + encodeURIComponent('/dashboard/leaf/')); return null; }
+                  return r.ok ? r.json() : null;
+                }))
+    )
       .then(function (d) {
+        if (isDestroyed) return null;
         if (d && d.user) {
           wireChrome(d.user);
           loadOrgCollaborators();
@@ -317,7 +345,7 @@
         }
       });
 
-      document.addEventListener('click', function (e) {
+      addGlobalListener(document, 'click', function (e) {
         if (!dd.contains(e.target)) closeDd();
       });
 
@@ -377,10 +405,24 @@
     }
 
     var convexSyncTimer = null;
+    var retryTimer = null;
+    var localCacheTimer = null;
     var localUpdatedAt = 0;
+    var lastServerUpdatedAt = 0;
     var isHydratedFromConvex = false;
     var isApplyingRemote = false;
     var lastSyncedHash = '';
+    var pageDirty = false;
+    var structuralDirty = false;
+    var dirtyPageIds = new Set();
+    var saveInFlight = false;
+    var saveQueued = false;
+    var saveSeq = 0;
+    var localEditSeq = 0;
+    var retryCount = 0;
+    var activeSaveController = null;
+    var MAX_AUTO_RETRIES = 5;
+    var SAVE_TIMEOUT_MS = 15000;
 
     function computeSnapshotHash(snap) {
       try {
@@ -397,12 +439,115 @@
     }
 
     function buildWorkspaceSnapshot() {
-      return { pages: pages, spaces: spaces, cur: cur, curSpace: curSpace, uid: uid, cid: cid, updatedAt: localUpdatedAt || Date.now() };
+      return {
+        pages: pages,
+        spaces: spaces,
+        cur: cur,
+        curSpace: curSpace,
+        uid: uid,
+        cid: cid,
+        updatedAt: localUpdatedAt || Date.now(),
+        expectedUpdatedAt: lastServerUpdatedAt || 0
+      };
     }
 
-    function setSaveIndicator(text) {
+    function scheduleLocalCacheWrite(snapshot, isDirty) {
+      var key = getStorageKey();
+      if (!key) return;
+      if (localCacheTimer) {
+        clearTimeout(localCacheTimer);
+        localCacheTimer = null;
+      }
+      var write = function () {
+        localCacheTimer = null;
+        if (isDestroyed) return;
+        try {
+          localStorage.setItem(key, JSON.stringify(Object.assign({}, snapshot, { dirty: Boolean(isDirty) })));
+        } catch (e) {}
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        localCacheTimer = setTimeout(function () {
+          window.requestIdleCallback(write, { timeout: 1000 });
+        }, 0);
+      } else {
+        localCacheTimer = setTimeout(write, 0);
+      }
+    }
+
+    function setSaveIndicator(text, opts) {
+      opts = opts || {};
       var saveEl = $('#lf-saveState');
-      if (saveEl) saveEl.textContent = text;
+      if (!saveEl) return;
+      saveEl.textContent = text;
+      saveEl.style.cursor = opts.clickable ? 'pointer' : '';
+      saveEl.title = opts.clickable ? 'Click to retry syncing' : '';
+      saveEl.onclick = opts.clickable ? function () {
+        retryCount = 0;
+        pushWorkspaceToConvex(false, { force: true });
+      } : null;
+    }
+
+    function markStructuralDirty() {
+      structuralDirty = true;
+      localEditSeq += 1;
+    }
+
+    function markPageDirty(pageId) {
+      if (pageId) dirtyPageIds.add(pageId);
+      if (pageId === cur) pageDirty = true;
+      localEditSeq += 1;
+    }
+
+    function mergeConflictWorkspace(remoteWs) {
+      if (!remoteWs || !remoteWs.pages || !remoteWs.spaces) return;
+      // Preserve any locally dirty pages while adopting newer remote updates for untouched pages
+      var preserved = {};
+      dirtyPageIds.forEach(function (pid) {
+        if (pages[pid]) preserved[pid] = pages[pid];
+      });
+      if (pageDirty && pages[cur]) preserved[cur] = pages[cur];
+
+      Object.keys(remoteWs.spaces).forEach(function (sid) {
+        if (!spaces[sid]) spaces[sid] = remoteWs.spaces[sid];
+      });
+      Object.keys(remoteWs.pages).forEach(function (pid) {
+        if (!preserved[pid]) {
+          var rp = remoteWs.pages[pid];
+          if (rp && rp.updated) rp.updated = new Date(rp.updated);
+          pages[pid] = rp;
+        }
+      });
+      if (remoteWs.updatedAt) {
+        lastServerUpdatedAt = Math.max(lastServerUpdatedAt, Number(remoteWs.updatedAt) || 0);
+      }
+      renderTree();
+    }
+
+    function scheduleRetrySave() {
+      if (isDestroyed) return;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (!navigator.onLine) {
+        setSaveIndicator('Offline — queued');
+        if (window.QFSyncStatus) window.QFSyncStatus.set('offline');
+        return;
+      }
+      if (retryCount >= MAX_AUTO_RETRIES) {
+        setSaveIndicator('Sync failed — click to retry', { clickable: true });
+        return;
+      }
+      retryCount += 1;
+      var baseDelay = Math.min(30000, 1500 * Math.pow(2, retryCount - 1));
+      var jitter = Math.floor(Math.random() * 400);
+      setSaveIndicator('Sync failed — retrying');
+      retryTimer = setTimeout(function () {
+        retryTimer = null;
+        if (!isDestroyed && navigator.onLine) {
+          pushWorkspaceToConvex(false, { force: true });
+        }
+      }, baseDelay + jitter);
     }
 
     function pushWorkspaceToConvex(keepalive, opts) {
@@ -411,82 +556,234 @@
       if (!isHydratedFromConvex && !opts.allowInitialSeed) {
         return Promise.resolve(false);
       }
-      var snapshot = buildWorkspaceSnapshot();
-      var snapHash = computeSnapshotHash(snapshot);
-      if (!opts.force && snapHash && snapHash === lastSyncedHash) {
+      if (isDestroyed && !keepalive) {
+        return Promise.resolve(false);
+      }
+
+      // Single-flight guard: coalesce concurrent saves into one follow-up save
+      if (saveInFlight && !keepalive) {
+        saveQueued = true;
+        return Promise.resolve(false);
+      }
+
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+
+      var hasDirtyChanges = Boolean(opts.force || opts.allowInitialSeed || structuralDirty || pageDirty || dirtyPageIds.size > 0);
+      if (!hasDirtyChanges) {
         return Promise.resolve(true);
       }
+
+      var snapshot = buildWorkspaceSnapshot();
+      var snapHash = (!opts.force && structuralDirty) ? computeSnapshotHash(snapshot) : '';
+      if (!opts.force && snapHash && snapHash === lastSyncedHash && !pageDirty && dirtyPageIds.size === 0) {
+        structuralDirty = false;
+        return Promise.resolve(true);
+      }
+
       if (!navigator.onLine) {
         setSaveIndicator('Offline — queued');
+        scheduleLocalCacheWrite(snapshot, true);
         if (window.QFSyncStatus) {
           window.QFSyncStatus.enqueue('/api/leaf', 'PUT', snapshot);
           window.QFSyncStatus.set('offline');
         }
         return Promise.resolve(false);
       }
-      if (!keepalive) setSaveIndicator('Syncing…');
-      if (window.QFSyncStatus && !keepalive) window.QFSyncStatus.set('syncing');
-      return fetch('/api/leaf', {
-        method: 'PUT',
+
+      // Choose targeted single-page PATCH when only one page changed and no structural edits occurred
+      var canUsePagePatch = Boolean(
+        !keepalive &&
+        !opts.forceFull &&
+        !opts.allowInitialSeed &&
+        !structuralDirty &&
+        dirtyPageIds.size === 1
+      );
+      var targetPageId = canUsePagePatch ? Array.from(dirtyPageIds)[0] : null;
+      if (canUsePagePatch && (!targetPageId || !pages[targetPageId])) {
+        canUsePagePatch = false;
+      }
+
+      var mySeq = ++saveSeq;
+      var editSeqAtStart = localEditSeq;
+      var syncedIdsSnapshot = Array.from(dirtyPageIds);
+      var wasStructural = structuralDirty;
+
+      saveInFlight = !keepalive;
+      if (!keepalive) {
+        setSaveIndicator('Syncing…');
+        if (window.QFSyncStatus) window.QFSyncStatus.set('syncing');
+      }
+
+      var controller = (!keepalive && typeof AbortController === 'function') ? new AbortController() : null;
+      if (controller) activeSaveController = controller;
+      var timeoutId = controller ? setTimeout(function () {
+        try { controller.abort(); } catch (e) {}
+      }, SAVE_TIMEOUT_MS) : null;
+
+      var reqUrl = canUsePagePatch
+        ? ('/api/leaf/page/' + encodeURIComponent(targetPageId))
+        : '/api/leaf';
+      var reqMethod = canUsePagePatch ? 'PATCH' : 'PUT';
+      var reqBody = canUsePagePatch
+        ? JSON.stringify({
+            page: pages[targetPageId],
+            cur: cur,
+            curSpace: curSpace,
+            updatedAt: localUpdatedAt || Date.now(),
+            expectedUpdatedAt: lastServerUpdatedAt || 0
+          })
+        : JSON.stringify(snapshot);
+
+      var fetchOpts = {
+        method: reqMethod,
         credentials: 'same-origin',
         keepalive: Boolean(keepalive),
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(snapshot)
-      })
+        body: reqBody
+      };
+      if (controller) fetchOpts.signal = controller.signal;
+
+      return fetch(reqUrl, fetchOpts)
         .then(function (r) {
+          if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
           if (r && r.status === 401) {
             window.location.replace('/login/?next=' + encodeURIComponent(window.location.pathname + window.location.search));
-            return false;
+            return { ok: false, authRedirect: true };
+          }
+          // Backward compatibility: if PATCH endpoint isn't available, fall back to full PUT
+          if (canUsePagePatch && r && (r.status === 404 || r.status === 405)) {
+            return { ok: false, fallbackFull: true };
+          }
+          if (r && r.status === 409) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+              return { ok: false, conflict: true, data: d };
+            });
           }
           if (!r || !r.ok) {
             throw new Error('HTTP ' + (r ? r.status : 'network'));
           }
-          lastSyncedHash = snapHash;
-          var key = getStorageKey();
-          if (key) {
-            try { localStorage.setItem(key, JSON.stringify(Object.assign({}, snapshot, { dirty: false }))); } catch (e) {}
+          return r.json().catch(function () { return { ok: true }; }).then(function (d) {
+            return { ok: true, data: d };
+          });
+        })
+        .then(function (result) {
+          if (!result || result.authRedirect) return false;
+          if (result.fallbackFull) {
+            saveInFlight = false;
+            return pushWorkspaceToConvex(keepalive, Object.assign({}, opts, { forceFull: true, force: true }));
           }
+          if (result.conflict) {
+            mergeConflictWorkspace(result.data && result.data.workspace);
+            if (result.data && result.data.serverUpdatedAt) {
+              lastServerUpdatedAt = Math.max(lastServerUpdatedAt, Number(result.data.serverUpdatedAt) || 0);
+            }
+            if (!keepalive) {
+              setSaveIndicator('Merging newer version…');
+              saveQueued = true;
+            }
+            return false;
+          }
+
+          // Ignore stale response UI updates if a newer save sequence started
+          if (mySeq !== saveSeq) return true;
+
+          retryCount = 0;
+          if (result.data && result.data.updatedAt) {
+            lastServerUpdatedAt = Math.max(lastServerUpdatedAt, Number(result.data.updatedAt) || 0);
+          } else {
+            lastServerUpdatedAt = Math.max(lastServerUpdatedAt, Number(snapshot.updatedAt) || Date.now());
+          }
+          if (snapHash) lastSyncedHash = snapHash;
+
+          // Only clear dirty flags if no newer local edits happened while this request was in flight
+          if (localEditSeq === editSeqAtStart) {
+            syncedIdsSnapshot.forEach(function (pid) {
+              dirtyPageIds.delete(pid);
+              if (pages[pid]) pages[pid].dirty = false;
+            });
+            pageDirty = false;
+            if (wasStructural) structuralDirty = false;
+          }
+
           if (!keepalive) {
-            setSaveIndicator('Saved');
-            if (window.QFSyncStatus) window.QFSyncStatus.set('saved');
+            scheduleLocalCacheWrite(buildWorkspaceSnapshot(), localEditSeq !== editSeqAtStart);
+            setSaveIndicator(localEditSeq === editSeqAtStart ? 'Saved' : 'Saving…');
+            if (window.QFSyncStatus && localEditSeq === editSeqAtStart) {
+              window.QFSyncStatus.set('saved');
+            }
           }
           return true;
         })
         .catch(function () {
+          if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
           if (!keepalive) {
-            setSaveIndicator('Sync failed — retrying');
-            toast('Could not sync Leaf changes to Convex. Changes are cached locally.');
-          }
-          if (window.QFSyncStatus) {
-            window.QFSyncStatus.enqueue('/api/leaf', 'PUT', snapshot);
-            if (!navigator.onLine) window.QFSyncStatus.set('offline');
+            scheduleLocalCacheWrite(snapshot, true);
+            if (window.QFSyncStatus) {
+              window.QFSyncStatus.enqueue('/api/leaf', 'PUT', snapshot);
+            }
+            scheduleRetrySave();
           }
           return false;
+        })
+        .finally(function () {
+          if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
+          if (activeSaveController === controller) activeSaveController = null;
+          if (!keepalive) {
+            saveInFlight = false;
+            if (saveQueued && !isDestroyed) {
+              saveQueued = false;
+              clearTimeout(convexSyncTimer);
+              convexSyncTimer = setTimeout(function () {
+                convexSyncTimer = null;
+                pushWorkspaceToConvex(false);
+              }, 180);
+            }
+          }
         });
     }
 
-    function persistStore() {
+    function persistStore(opts) {
+      opts = opts || {};
       // Do not schedule or write local/remote saves while hydrating from Convex
-      if (!isHydratedFromConvex || isApplyingRemote) return;
+      if (!isHydratedFromConvex || isApplyingRemote || isDestroyed) return;
       localUpdatedAt = Date.now();
-      var snapshot = buildWorkspaceSnapshot();
-      var key = getStorageKey();
-      if (key) {
-        try { localStorage.setItem(key, JSON.stringify(Object.assign({}, snapshot, { dirty: true }))); } catch (e) {}
-      }
+      if (opts.structural) markStructuralDirty();
+      else if (opts.pageId) markPageDirty(opts.pageId);
+      else if (cur && pages[cur]) markPageDirty(cur);
+      else markStructuralDirty();
+
+      scheduleLocalCacheWrite(buildWorkspaceSnapshot(), true);
       setSaveIndicator(navigator.onLine ? 'Saving…' : 'Offline — queued');
       if (window.QFSyncStatus) window.QFSyncStatus.set(navigator.onLine ? 'saving' : 'offline');
       clearTimeout(convexSyncTimer);
       convexSyncTimer = setTimeout(function () {
+        convexSyncTimer = null;
         pushWorkspaceToConvex(false);
       }, 750);
     }
 
-    window.addEventListener('beforeunload', function () {
-      if (isHydratedFromConvex && convexSyncTimer) {
-        clearTimeout(convexSyncTimer);
-        convexSyncTimer = null;
-        pushWorkspaceToConvex(true);
+    addGlobalListener(window, 'beforeunload', function () {
+      if (isHydratedFromConvex && (convexSyncTimer || pageDirty || structuralDirty || dirtyPageIds.size > 0)) {
+        if (convexSyncTimer) {
+          clearTimeout(convexSyncTimer);
+          convexSyncTimer = null;
+        }
+        if (pageDirty && view === 'page' && pages[cur]) {
+          pages[cur].html = cleanHTML();
+          pages[cur].title = titleEl.textContent.trim();
+          pages[cur].sub = subEl.textContent.trim();
+        }
+        pushWorkspaceToConvex(true, { force: true });
+      }
+    });
+
+    addGlobalListener(window, 'online', function () {
+      if (isHydratedFromConvex && !isDestroyed && (pageDirty || structuralDirty || dirtyPageIds.size > 0)) {
+        retryCount = 0;
+        pushWorkspaceToConvex(false, { force: true });
       }
     });
 
@@ -546,7 +843,7 @@
           return r.json();
         })
         .then(function (d) {
-          if (!d) return;
+          if (!d || isDestroyed) return;
           if (!d.workspace) {
             // Convex explicitly returned null: record does not exist yet
             if (pendingOfflineCache && applyWorkspaceData(pendingOfflineCache)) {
@@ -556,14 +853,17 @@
             }
             if (isBoardScoped) ensureBoardSpace();
             localUpdatedAt = Date.now();
+            lastServerUpdatedAt = 0;
+            markStructuralDirty();
             if (view === 'home' && !isBoardScoped) showHome(true);
             else load();
             unlockEditorAfterHydration();
-            pushWorkspaceToConvex(false, { allowInitialSeed: true, force: true });
+            pushWorkspaceToConvex(false, { allowInitialSeed: true, force: true, forceFull: true });
             return;
           }
 
           var remoteTs = Number(d.workspace.updatedAt) || 0;
+          lastServerUpdatedAt = remoteTs;
           var hasNewerOfflineEdit = Boolean(
             pendingOfflineCache &&
             Number(pendingOfflineCache.updatedAt || 0) > remoteTs
@@ -571,20 +871,21 @@
 
           if (hasNewerOfflineEdit && applyWorkspaceData(pendingOfflineCache)) {
             if (isBoardScoped) ensureBoardSpace();
+            markStructuralDirty();
             if (view === 'home' && !isBoardScoped) showHome(true);
             else load();
             unlockEditorAfterHydration();
-            pushWorkspaceToConvex(false, { force: true });
+            pushWorkspaceToConvex(false, { force: true, forceFull: true });
             return;
           }
 
           // Convex is authoritative: apply remote workspace cleanly without triggering auto-save
           if (applyWorkspaceData(d.workspace)) {
             lastSyncedHash = computeSnapshotHash(buildWorkspaceSnapshot());
-            var key = getStorageKey();
-            if (key) {
-              try { localStorage.setItem(key, JSON.stringify(Object.assign({}, d.workspace, { dirty: false }))); } catch (e) {}
-            }
+            pageDirty = false;
+            structuralDirty = false;
+            dirtyPageIds.clear();
+            scheduleLocalCacheWrite(d.workspace, false);
             var createdNewBoardSpace = false;
             if (isBoardScoped) {
               createdNewBoardSpace = ensureBoardSpace();
@@ -597,7 +898,7 @@
             unlockEditorAfterHydration();
             if (createdNewBoardSpace) {
               // Persist ONLY when this board genuinely had no space in Convex yet
-              persistStore();
+              persistStore({ structural: true });
             } else {
               setSaveIndicator('Saved');
             }
@@ -609,6 +910,7 @@
           }
         })
         .catch(function () {
+          if (isDestroyed) return;
           // Offline / network fallback: hydrate from user-scoped localStorage if available
           var key = getStorageKey();
           var restored = false;
@@ -1055,6 +1357,7 @@
       '</figure>';
     }
 
+    var MAX_INLINE_IMG_BYTES = 200 * 1024;
     function uploadLeafImage(file) {
       return new Promise(function (resolve, reject) {
         if (!file || !file.type || file.type.indexOf('image/') !== 0) {
@@ -1062,6 +1365,12 @@
           return;
         }
         var readFallback = function () {
+          // Guard against embedding multi-MB base64 data URLs into page HTML (breaches 1 MiB Convex doc limit)
+          if (file.size && file.size > MAX_INLINE_IMG_BYTES) {
+            toast('Image upload failed. Please retry — large images cannot be embedded inline.');
+            reject(new Error('Image too large for inline fallback'));
+            return;
+          }
           var r = new FileReader();
           r.onload = function () { resolve(r.result); };
           r.onerror = function () { reject(new Error('Failed to read image')); };
@@ -1455,8 +1764,16 @@
       }
     });
 
-    scroller.addEventListener('scroll', positionImgBar);
-    window.addEventListener('resize', positionImgBar);
+    var imgScrollRaf = 0;
+    function schedulePositionImgBar() {
+      if (!selectedImgFig || imgScrollRaf) return;
+      imgScrollRaf = requestAnimationFrame(function () {
+        imgScrollRaf = 0;
+        positionImgBar();
+      });
+    }
+    scroller.addEventListener('scroll', schedulePositionImgBar, { passive: true });
+    addGlobalListener(window, 'resize', schedulePositionImgBar);
 
     /* Drag-to-resize on image handles (preserves aspect ratio; Shift = free resize) */
     ed.addEventListener('mousedown', function (e) {
@@ -1510,13 +1827,29 @@
     });
 
     /* ---------- Table Column Border Resizing ---------- */
+    var colHoverRaf = 0;
+    var lastCursor = '';
+    var lastHoverEvt = null;
     ed.addEventListener('mousemove', function (e) {
       if (ed.classList.contains('lf-col-resizing')) return;
-      var cell = e.target.closest('td,th');
-      if (!cell || !ed.contains(cell)) { ed.style.cursor = ''; return; }
-      var r = cell.getBoundingClientRect();
-      ed.style.cursor = (r.right - e.clientX <= 6 && r.right - e.clientX >= -2) ? 'col-resize' : '';
-    });
+      lastHoverEvt = e;
+      if (colHoverRaf) return;
+      colHoverRaf = requestAnimationFrame(function () {
+        colHoverRaf = 0;
+        var ev = lastHoverEvt;
+        if (!ev || ed.classList.contains('lf-col-resizing')) return;
+        var cell = ev.target && ev.target.closest ? ev.target.closest('td,th') : null;
+        var nextCursor = '';
+        if (cell && ed.contains(cell)) {
+          var r = cell.getBoundingClientRect();
+          if (r.right - ev.clientX <= 6 && r.right - ev.clientX >= -2) nextCursor = 'col-resize';
+        }
+        if (nextCursor !== lastCursor) {
+          lastCursor = nextCursor;
+          ed.style.cursor = nextCursor;
+        }
+      });
+    }, { passive: true });
 
     ed.addEventListener('mousedown', function (e) {
       var cell = e.target.closest('td,th');
@@ -1719,7 +2052,17 @@
 
     /* ---------- editor events ---------- */
     try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) {}
-    ed.addEventListener('input', function () { fixFonts(); changed(); });
+    var normT = null;
+    function scheduleNormalize() {
+      clearTimeout(normT);
+      normT = setTimeout(function () {
+        normT = null;
+        if (isDestroyed) return;
+        fixFonts();
+        normalize();
+      }, 280);
+    }
+    ed.addEventListener('input', function () { changed({ deferNormalize: true }); });
     ed.addEventListener('click', function (e) {
       var imgFig = e.target.closest('figure.lf-img-block');
       if (imgFig && !e.target.closest('figcaption')) {
@@ -1822,20 +2165,33 @@
       return c.innerHTML;
     }
     function touch() {
-      if (!isHydratedFromConvex || isApplyingRemote) return;
+      if (!isHydratedFromConvex || isApplyingRemote || isDestroyed) return;
       var p = pages[cur];
       if (!p) return;
-      p.updated = new Date(); p.dirty = true;
-      var saveEl = $('#lf-saveState');
-      if (saveEl) saveEl.textContent = 'Saving...';
+      p.updated = new Date();
+      p.dirty = true;
+      markPageDirty(cur);
+      setSaveIndicator(navigator.onLine ? 'Saving…' : 'Offline — queued');
       clearTimeout(saveT);
-      saveT = setTimeout(function () { if (saveEl) saveEl.textContent = 'Saved'; p.html = cleanHTML(); persistStore(); }, 600);
+      saveT = setTimeout(function () {
+        saveT = null;
+        if (isDestroyed || !pages[cur]) return;
+        pages[cur].html = cleanHTML();
+        persistStore({ pageId: cur });
+      }, 600);
       $('#lf-updated').textContent = 'Last updated ' + rel(p.updated);
     }
-    function changed() {
-      normalize(); touch();
+    function changed(opts) {
+      if (opts && opts.deferNormalize) scheduleNormalize();
+      else normalize();
+      touch();
       clearTimeout(outT);
-      outT = setTimeout(function () { buildOutline(); readTime(); }, 250);
+      outT = setTimeout(function () {
+        outT = null;
+        if (isDestroyed) return;
+        buildOutline();
+        readTime();
+      }, 280);
     }
     function readTime() {
       var w = (ed.innerText || '').trim().split(/\s+/).filter(Boolean).length;
@@ -1932,7 +2288,15 @@
       hs.forEach(function (h, i) { if (h.getBoundingClientRect().top <= top) a = i; });
       $$('.lf-olitem').forEach(function (o, i) { o.classList.toggle('on', i === a); });
     }
-    scroller.addEventListener('scroll', markOutline);
+    var outlineScrollRaf = 0;
+    function scheduleMarkOutline() {
+      if (outlineScrollRaf) return;
+      outlineScrollRaf = requestAnimationFrame(function () {
+        outlineScrollRaf = 0;
+        if (!isDestroyed) markOutline();
+      });
+    }
+    scroller.addEventListener('scroll', scheduleMarkOutline, { passive: true });
 
     /* ---------- right panel & comments ---------- */
     function showPanel(tab) {
@@ -2063,33 +2427,43 @@
       var q = $('#lf-treeFilter').value.trim().toLowerCase(), vis = null;
       if (q) {
         vis = new Set();
+        var walkSeen = new Set();
         var walk = function (id) {
+          if (!id || walkSeen.has(id)) return false;
           var p = pages[id];
+          if (!p) return false;
+          walkSeen.add(id);
           var m = (p.title || 'untitled').toLowerCase().indexOf(q) !== -1;
-          p.children.forEach(function (c) { if (walk(c)) m = true; });
+          (p.children || []).forEach(function (c) { if (walk(c)) m = true; });
           if (m) vis.add(id);
           return m;
         };
         rootsOf().forEach(walk);
       }
+      var renderedSeen = new Set();
       var node = function (id, d) {
+        if (!id || renderedSeen.has(id) || d > 32) return '';
         if (vis && !vis.has(id)) return '';
-        var p = pages[id], has = p.children.length, open = vis ? true : p.expanded;
+        var p = pages[id];
+        if (!p) return '';
+        renderedSeen.add(id);
+        var kids = Array.isArray(p.children) ? p.children : [];
+        var has = kids.length, open = vis ? true : p.expanded;
         return '<div><div class="lf-trow ' + (id === cur && view === 'page' ? 'sel' : '') + '" data-id="' + id + '" style="padding-left:' + (6 + d * 16) + 'px">' +
           '<button class="caret" data-a="tog">' + (has ? ic(open ? 'chevron-down' : 'chevron-right') : '') + '</button>' +
           '<span class="ti">' + p.icon + '</span><span class="tt">' + esc(p.title || 'Untitled') + '</span>' +
           '<button class="tadd" data-a="add" title="Add child page">' + ic('plus') + '</button>' +
           '<button class="tadd" data-a="del" title="Delete page">' + ic('trash-2') + '</button></div>' +
-          (has && open ? p.children.map(function (c) { return node(c, d + 1); }).join('') : '') + '</div>';
+          (has && open ? kids.map(function (c) { return node(c, d + 1); }).join('') : '') + '</div>';
       };
       var h = rootsOf().map(function (r) { return node(r, 0); }).join('');
       $('#lf-tree').innerHTML = h || '<p style="padding:12px 16px;color:#626f86;font-size:13px">No pages match your filter.</p>';
-      icons();
+      icons($('#lf-tree'));
     }
     $('#lf-tree').addEventListener('click', function (e) {
       var r = e.target.closest('.lf-trow'); if (!r) return;
       var id = r.dataset.id, a = e.target.closest('[data-a]');
-      if (a && a.dataset.a === 'tog') { pages[id].expanded = !pages[id].expanded; persistStore(); renderTree(); return; }
+      if (a && a.dataset.a === 'tog') { pages[id].expanded = !pages[id].expanded; persistStore({ pageId: id }); renderTree(); return; }
       if (a && a.dataset.a === 'add') { addPage(id); return; }
       if (a && a.dataset.a === 'del') { deletePage(id); return; }
       selectPage(id);
@@ -2101,25 +2475,52 @@
       mk(id, '📄', '', { sp: curSpace, html: '<p><br></p>', pub: false, author: ME.n, ago: 0 });
       pages[id].updated = new Date();
       link(parent, id);
-      if (parent) pages[parent].expanded = true;
+      if (parent && pages[parent]) pages[parent].expanded = true;
       $('#lf-treeFilter').value = '';
-      persistStore();
+      persistStore({ structural: true });
       selectPage(id);
       setTimeout(function () { titleEl.focus(); }, 30);
     }
     function saveCur() {
-      var p = pages[cur]; if (!p || view !== 'page') return;
-      clearFind(); p.html = cleanHTML(); p.title = titleEl.textContent.trim(); p.sub = subEl.textContent.trim();
-      persistStore();
+      var p = pages[cur];
+      if (!p || view !== 'page') return;
+      clearFind();
+      // Only serialize & persist when the user actually modified this page (never on read-only navigation)
+      if (!pageDirty && !p.dirty) return;
+      if (saveT) {
+        clearTimeout(saveT);
+        saveT = null;
+      }
+      if (normT) {
+        clearTimeout(normT);
+        normT = null;
+        fixFonts();
+        normalize();
+      }
+      p.html = cleanHTML();
+      p.title = titleEl.textContent.trim();
+      p.sub = subEl.textContent.trim();
+      persistStore({ pageId: cur });
     }
-    function selectPage(id) { if (view === 'page' && id === cur && ed.innerHTML) return; if (view === 'page') saveCur(); cur = id; load(); }
+    function selectPage(id) {
+      if (!pages[id]) return;
+      if (view === 'page' && id === cur && ed.innerHTML) return;
+      if (view === 'page') saveCur();
+      cur = id;
+      load();
+    }
     function renderCrumbs() {
       if (view === 'home' || !pages[cur]) { $('#lf-crumbs').innerHTML = '<span class="lf-crumb-cur">Leaf Workspace</span>'; return; }
-      var p = pages[cur], chain = [], x = p;
-      while (x) { chain.unshift(x); x = x.parent ? pages[x.parent] : null; }
+      var p = pages[cur], chain = [], x = p, seen = new Set();
+      while (x && !seen.has(x.id) && chain.length < 32) {
+        seen.add(x.id);
+        chain.unshift(x);
+        x = x.parent ? pages[x.parent] : null;
+      }
+      var spaceName = (spaces[p.space] && spaces[p.space].name) || 'Workspace';
       var parts = [
         '<a data-home="1" title="Workspace home">Leaf</a>',
-        '<a data-spacemenu="1" title="Switch space">' + esc(spaces[p.space].name) + '</a>'
+        '<a data-spacemenu="1" title="Switch space">' + esc(spaceName) + '</a>'
       ];
       chain.forEach(function (c, i) {
         parts.push(i === chain.length - 1
@@ -2151,18 +2552,27 @@
     function load() {
       hideHome();
       var p = pages[cur];
+      if (!p) return;
       curSpace = p.space;
-      renderSpace();
-      titleEl.textContent = p.title;
-      subEl.textContent = p.sub;
-      ed.innerHTML = p.html;
-      pending = null; activeThread = null;
-      $('#lf-fcount').textContent = '';
-      document.title = (p.title || 'Untitled') + ' | Leaf | QuantalFlow';
-      renderCrumbs(); renderTree(); renderMeta(); buildOutline(); renderThreads(); setMarks(); renderPC();
+      pageDirty = Boolean(p.dirty);
+      batchingRender = true;
+      try {
+        renderSpace();
+        titleEl.textContent = p.title;
+        subEl.textContent = p.sub;
+        ed.innerHTML = p.html;
+        pending = null; activeThread = null;
+        $('#lf-fcount').textContent = '';
+        document.title = (p.title || 'Untitled') + ' | Leaf | QuantalFlow';
+        renderCrumbs(); renderTree(); renderMeta(); buildOutline(); renderThreads(); setMarks(); renderPC();
+      } finally {
+        batchingRender = false;
+      }
+      icons(root);
       scroller.scrollTop = 0;
-      var saveEl = $('#lf-saveState');
-      if (saveEl) saveEl.textContent = 'Saved';
+      if (!saveInFlight && !pageDirty && !structuralDirty && dirtyPageIds.size === 0) {
+        setSaveIndicator('Saved');
+      }
       if ($('#lf-fq').value && !$('#lf-findbar').classList.contains('lf-hidden')) doFind();
     }
     $('#lf-btnSide').onclick = function () { $('#lf-sidebar').classList.toggle('lf-hidden'); };
@@ -2248,24 +2658,37 @@
       id = typeof id === 'string' ? id : cur;
       var p = pages[id]; if (!p) return;
       if (Object.keys(pages).length < 2) { toast('You cannot delete the last page'); return; }
-      var count = function (n) { return 1 + pages[n].children.reduce(function (a, c) { return a + count(c); }, 0); };
+      var countSeen = new Set();
+      var count = function (n) {
+        if (!n || countSeen.has(n) || !pages[n]) return 0;
+        countSeen.add(n);
+        return 1 + (pages[n].children || []).reduce(function (a, c) { return a + count(c); }, 0);
+      };
       var n = count(id);
       var msg = '"' + (p.title || 'Untitled') + '" ' + (n > 1 ? ('and its ' + (n - 1) + ' child page' + (n > 2 ? 's' : '') + ' will') : 'will') + ' be permanently deleted. This cannot be undone.';
       var doDelete = function () {
         var gone = new Set();
-        var rm = function (x) { pages[x].children.forEach(rm); gone.add(x); delete pages[x]; };
+        var rm = function (x) {
+          if (!x || gone.has(x) || !pages[x]) return;
+          gone.add(x);
+          (pages[x].children || []).forEach(rm);
+          delete pages[x];
+        };
         var par = p.parent;
-        var sibs = par ? pages[par].children : spaces[p.space].roots;
-        sibs.splice(sibs.indexOf(id), 1);
+        var sibs = par && pages[par] ? pages[par].children : (spaces[p.space] && spaces[p.space].roots);
+        if (Array.isArray(sibs)) {
+          var idx = sibs.indexOf(id);
+          if (idx !== -1) sibs.splice(idx, 1);
+        }
         rm(id);
         if (gone.has(cur)) {
-          cur = par || spaces[p.space].roots[0] || Object.keys(pages)[0];
+          cur = (par && pages[par] ? par : null) || (spaces[p.space] && spaces[p.space].roots[0]) || Object.keys(pages)[0];
           if (view === 'home') renderHome(); else load();
         } else {
           renderTree();
           if (view === 'home') renderHome();
         }
-        persistStore();
+        persistStore({ structural: true });
         toast('Page deleted');
       };
       if (window.QFDialog) {
@@ -2306,12 +2729,13 @@
     }
     function openSpace(id) {
       var s = spaces[id];
+      if (!s) return;
       if (!s.roots.length) {
         var pid = 'p' + (++uid);
         mk(pid, s.icon, s.name + ' Home', { sp: id, pub: false, author: ME.n, ago: 0, sub: s.desc, html: '<h1>' + esc(s.name) + ' Home</h1><p>' + esc(s.desc) + '</p>' });
         pages[pid].updated = new Date();
         link(null, pid);
-        persistStore();
+        persistStore({ structural: true });
       }
       selectPage(s.roots[0]);
     }
@@ -2326,7 +2750,7 @@
             var n = o.querySelector('#lf-csN').value.trim(); if (!n) { o.querySelector('#lf-csN').focus(); return; }
             var id = 's' + (++uid), cols = ['#1868db', '#6e5dc6', '#1f845a', '#c25100', '#ae2e24', '#0b6e99'];
             spaces[id] = { id: id, name: n, icon: o.querySelector('#lf-csI').value.trim() || '📁', color: cols[Object.keys(spaces).length % cols.length], desc: o.querySelector('#lf-csD').value.trim(), roots: [] };
-            persistStore(); close(); openSpace(id); toast('Space created');
+            persistStore({ structural: true }); close(); openSpace(id); toast('Space created');
           };
           o.querySelector('[data-ok]').onclick = ok;
           o.querySelector('#lf-csN').onkeydown = function (e) { if (e.key === 'Enter') ok(); };
@@ -2470,22 +2894,29 @@
       icons();
     };
 
-    /* global listeners scoped to active #leaf-app */
-    document.addEventListener('selectionchange', function () {
-      if (!document.getElementById('leaf-app')) return;
-      var s = getSelection();
-      if (s.rangeCount && ed.contains(s.anchorNode)) { savedRange = s.getRangeAt(0).cloneRange(); updateState(); detectMenu(); }
-      else hideMenu();
-      selButton();
+    /* global listeners scoped to active #leaf-app (cleaned up via __qfTeardownLeaf) */
+    var selRaf = 0;
+    addGlobalListener(document, 'selectionchange', function () {
+      if (isDestroyed || !document.getElementById('leaf-app')) return;
+      if (selRaf) return;
+      selRaf = requestAnimationFrame(function () {
+        selRaf = 0;
+        if (isDestroyed || !document.getElementById('leaf-app')) return;
+        var s = getSelection();
+        if (s.rangeCount && ed.contains(s.anchorNode)) { savedRange = s.getRangeAt(0).cloneRange(); updateState(); detectMenu(); }
+        else hideMenu();
+        selButton();
+      });
     });
-    document.addEventListener('mousedown', function (e) {
+    addGlobalListener(document, 'mousedown', function (e) {
+      if (isDestroyed) return;
       if (openPop && !openPop.el.contains(e.target) && !openPop.anchor.contains(e.target)) closePop();
       if (selectedImgFig && !ed.contains(e.target) && !imgBar.contains(e.target) && !e.target.closest('.leaf-ovl')) {
         clearBlockSelections();
       }
     });
-    document.addEventListener('keydown', function (e) {
-      if (!document.getElementById('leaf-app')) return;
+    addGlobalListener(document, 'keydown', function (e) {
+      if (isDestroyed || !document.getElementById('leaf-app')) return;
       if (e.key === 'Escape') {
         closePop(); hideMenu(); clearBlockSelections();
         var m = document.querySelector('.leaf-ovl'); if (m) m.remove();
@@ -2533,10 +2964,47 @@
       }
     });
 
+    window.__qfTeardownLeaf = function teardownLeafWorkspace() {
+      if (isDestroyed) return;
+      // Flush any unsaved dirty changes via keepalive before unmounting
+      if (isHydratedFromConvex && (pageDirty || structuralDirty || dirtyPageIds.size > 0 || convexSyncTimer)) {
+        if (pageDirty && view === 'page' && pages[cur]) {
+          pages[cur].html = cleanHTML();
+          pages[cur].title = titleEl.textContent.trim();
+          pages[cur].sub = subEl.textContent.trim();
+        }
+        pushWorkspaceToConvex(true, { force: true });
+      }
+      isDestroyed = true;
+      clearTimeout(convexSyncTimer); convexSyncTimer = null;
+      clearTimeout(retryTimer); retryTimer = null;
+      clearTimeout(localCacheTimer); localCacheTimer = null;
+      clearTimeout(saveT); saveT = null;
+      clearTimeout(outT); outT = null;
+      clearTimeout(normT); normT = null;
+      clearTimeout(barT); barT = null;
+      if (selRaf) { cancelAnimationFrame(selRaf); selRaf = 0; }
+      if (imgScrollRaf) { cancelAnimationFrame(imgScrollRaf); imgScrollRaf = 0; }
+      if (colHoverRaf) { cancelAnimationFrame(colHoverRaf); colHoverRaf = 0; }
+      if (outlineScrollRaf) { cancelAnimationFrame(outlineScrollRaf); outlineScrollRaf = 0; }
+      if (activeSaveController) {
+        try { activeSaveController.abort(); } catch (e) {}
+        activeSaveController = null;
+      }
+      cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
+      cleanups.length = 0;
+      closePop();
+      if (bar && bar.parentNode) bar.remove();
+      if (imgBar && imgBar.parentNode) imgBar.remove();
+      if (menuEl && menuEl.parentNode) menuEl.remove();
+      if (cBtn && cBtn.parentNode) cBtn.remove();
+      window.__qfTeardownLeaf = null;
+    };
+
     if (isBoardScoped) {
       initBoardTopnavSwitcher();
     }
-    icons();
+    icons(root);
     // Wait for Convex hydration before mounting/seeding any board space or enabling auto-save
     hydrateFromConvex();
   }

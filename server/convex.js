@@ -902,6 +902,18 @@ export function syncLeafToConvex(userId, payload, updatedAt) {
   });
 }
 
+export function patchLeafPageInConvex(userId, pageId, page, opts = {}) {
+  if (!userId || !pageId || !page || config.isTest) return Promise.resolve(null);
+  return convexMutation('leaf:patchPage', {
+    userId: resolveConvexUserId(userId),
+    pageId: String(pageId),
+    pageJson: JSON.stringify(page),
+    curPageId: opts.cur ? String(opts.cur) : undefined,
+    curSpaceId: opts.curSpace ? String(opts.curSpace) : undefined,
+    updatedAt: Number(opts.updatedAt || Date.now())
+  });
+}
+
 /* ------------------------------------------------------------------ *
  * Knowledge Hub & Organisational OS (knowledgeHubs, osWorkspaces)
  * ------------------------------------------------------------------ */

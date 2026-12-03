@@ -77,27 +77,55 @@
     },
     enqueue: function (url, method, body) {
       try {
+        var normMethod = String(method || 'PUT').toUpperCase();
         var q = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
-        q.push({ url: url, method: method || 'PUT', body: body, ts: Date.now() });
-        localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-25)));
+        if (!Array.isArray(q)) q = [];
+        // Deduplicate by (method, url) so full-workspace snapshots never stack 25x in localStorage
+        var deduped = q.filter(function (item) {
+          return !(item && String(item.method || 'PUT').toUpperCase() === normMethod && item.url === url);
+        });
+        deduped.push({ url: url, method: normMethod, body: body, ts: Date.now() });
+        localStorage.setItem(QUEUE_KEY, JSON.stringify(deduped.slice(-10)));
       } catch (e) {}
     },
     flush: function () {
       if (!navigator.onLine) return;
+      if (SyncStatus._flushing) return;
       var q = [];
       try { q = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (e) {}
-      if (!q.length) return;
+      if (!Array.isArray(q) || !q.length) return;
+      SyncStatus._flushing = true;
       SyncStatus.set('syncing', 'Syncing ' + q.length + ' offline edit' + (q.length > 1 ? 's' : '') + '...');
-      Promise.all(q.map(function (item) {
-        return fetch(item.url, {
-          method: item.method,
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: typeof item.body === 'string' ? item.body : JSON.stringify(item.body)
-        }).catch(function () { return null; });
-      })).then(function () {
-        try { localStorage.removeItem(QUEUE_KEY); } catch (e) {}
-        SyncStatus.set('saved', 'Synced ✓');
+      var remaining = [];
+      // Flush sequentially to preserve order and avoid racing concurrent PUTs
+      var chain = Promise.resolve();
+      q.forEach(function (item) {
+        chain = chain.then(function () {
+          return fetch(item.url, {
+            method: item.method || 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: typeof item.body === 'string' ? item.body : JSON.stringify(item.body)
+          })
+            .then(function (res) {
+              if (!res || !res.ok) remaining.push(item);
+            })
+            .catch(function () {
+              remaining.push(item);
+            });
+        });
+      });
+      chain.finally(function () {
+        SyncStatus._flushing = false;
+        try {
+          if (remaining.length) {
+            localStorage.setItem(QUEUE_KEY, JSON.stringify(remaining));
+            SyncStatus.set('offline', remaining.length + ' edit' + (remaining.length > 1 ? 's' : '') + ' pending sync');
+          } else {
+            localStorage.removeItem(QUEUE_KEY);
+            SyncStatus.set('saved', 'Synced ✓');
+          }
+        } catch (e) {}
       });
     }
   };

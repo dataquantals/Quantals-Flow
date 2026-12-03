@@ -117,6 +117,7 @@ import {
   fetchProjectPlanMetaFromConvex,
   getLeafFromConvex,
   syncLeafToConvex,
+  patchLeafPageInConvex,
   getKnowledgeHubFromConvex,
   syncKnowledgeHubToConvex,
   getOsWorkspaceFromConvex,
@@ -2623,9 +2624,24 @@ export function createApi(limiter) {
         return sendJson(res, 400, { error: 'spaces and pages objects are required.' });
       }
       try {
+        const expectedUpdatedAt = Number(body.expectedUpdatedAt || 0);
+        if (expectedUpdatedAt > 0) {
+          const localRow = db.prepare('SELECT workspace_json, updated_at FROM user_leaf_workspaces WHERE user_id = ?').get(user.id);
+          const serverTs = Number((localRow && localRow.updated_at) || 0);
+          if (serverTs > expectedUpdatedAt) {
+            let remoteWs = null;
+            try { remoteWs = localRow && localRow.workspace_json ? JSON.parse(localRow.workspace_json) : null; } catch {}
+            return sendJson(res, 409, {
+              error: 'A newer version of this Leaf workspace exists.',
+              serverUpdatedAt: serverTs,
+              workspace: remoteWs
+            });
+          }
+        }
         const now = Date.now();
         const synced = await syncLeafToConvex(user.id, body, now);
         const workspace = { ...body, updatedAt: now };
+        delete workspace.expectedUpdatedAt;
         db.prepare('INSERT OR REPLACE INTO user_leaf_workspaces (user_id, workspace_json, updated_at) VALUES (?, ?, ?)').run(
           user.id,
           JSON.stringify(workspace),
@@ -2645,6 +2661,82 @@ export function createApi(limiter) {
         return sendJson(res, 200, { ok: true, updatedAt: now, convexSynced: Boolean(synced) });
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message || 'Failed to save Leaf workspace.' });
+      }
+    },
+
+    /** PATCH /api/leaf/page/:pageId — Targeted single-page save without re-uploading entire workspace */
+    async patchLeafPageApi(req, res, pageId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const cleanPageId = String(pageId || '').trim();
+      if (!cleanPageId || cleanPageId.length > 160) {
+        return sendJson(res, 400, { error: 'Valid pageId is required.' });
+      }
+      let body;
+      try {
+        body = await readJson(req, 3 * 1024 * 1024);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body || !body.page || typeof body.page !== 'object') {
+        return sendJson(res, 400, { error: 'page object is required.' });
+      }
+      try {
+        const localRow = db.prepare('SELECT workspace_json, updated_at FROM user_leaf_workspaces WHERE user_id = ?').get(user.id);
+        let existing = null;
+        if (localRow && localRow.workspace_json) {
+          try { existing = JSON.parse(localRow.workspace_json); } catch {}
+        }
+        if (!existing) {
+          existing = await getLeafFromConvex(user.id);
+        }
+        if (!existing || typeof existing !== 'object' || typeof existing.pages !== 'object') {
+          return sendJson(res, 404, { error: 'Leaf workspace not initialized.' });
+        }
+
+        const expectedUpdatedAt = Number(body.expectedUpdatedAt || 0);
+        const serverTs = Number((localRow && localRow.updated_at) || existing.updatedAt || 0);
+        if (expectedUpdatedAt > 0 && serverTs > expectedUpdatedAt) {
+          return sendJson(res, 409, {
+            error: 'A newer version of this Leaf workspace exists.',
+            serverUpdatedAt: serverTs,
+            workspace: existing
+          });
+        }
+
+        const now = Date.now();
+        const updatedPages = { ...(existing.pages || {}), [cleanPageId]: body.page };
+        const workspace = {
+          ...existing,
+          pages: updatedPages,
+          cur: body.cur || existing.cur,
+          curSpace: body.curSpace || existing.curSpace,
+          updatedAt: now
+        };
+
+        let synced = null;
+        try {
+          synced = await patchLeafPageInConvex(user.id, cleanPageId, body.page, {
+            cur: workspace.cur,
+            curSpace: workspace.curSpace,
+            updatedAt: now
+          });
+        } catch {
+          // Fall back to full workspace sync if Convex deployment does not yet have leaf:patchPage
+          synced = await syncLeafToConvex(user.id, workspace, now);
+        }
+
+        db.prepare('INSERT OR REPLACE INTO user_leaf_workspaces (user_id, workspace_json, updated_at) VALUES (?, ?, ?)').run(
+          user.id,
+          JSON.stringify(workspace),
+          now
+        );
+        cacheSet(`leaf:${user.id}`, { workspace }, 120).catch(() => {});
+        indexLeafPagesInRedis(user.id, { [cleanPageId]: body.page }).catch(() => {});
+        triggerAutomaticBackup({ entityType: 'leaf', userId: user.id });
+        return sendJson(res, 200, { ok: true, pageId: cleanPageId, updatedAt: now, convexSynced: Boolean(synced) });
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: err.message || 'Failed to save Leaf page.' });
       }
     },
 

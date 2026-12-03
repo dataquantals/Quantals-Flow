@@ -268,6 +268,10 @@ export async function handleApi(req, res) {
   if (pathname === '/api/os' && req.method === 'PUT') return api.saveOsWorkspaceApi(req, res);
   if (pathname === '/api/leaf' && req.method === 'GET') return api.getLeafApi(req, res);
   if (pathname === '/api/leaf' && req.method === 'PUT') return api.saveLeafApi(req, res);
+  const leafPageMatch = pathname.match(/^\/api\/leaf\/page\/([^/]+)$/);
+  if (leafPageMatch && req.method === 'PATCH') {
+    return api.patchLeafPageApi(req, res, decodeURIComponent(leafPageMatch[1]));
+  }
   if (pathname === '/api/leaf/image' && req.method === 'POST') return api.uploadLeafImageApi(req, res);
   if (pathname === '/api/crm' && req.method === 'GET') return api.getCrmApi(req, res);
   if (pathname === '/api/crm' && req.method === 'PUT') return api.saveCrmApi(req, res);

@@ -287,7 +287,11 @@
 
     var fetchOpts = {
       credentials: 'same-origin',
-      headers: { 'X-QuantalFlow-Router': '1' }
+      cache: 'no-cache',
+      headers: {
+        'Accept': 'text/html',
+        'X-QuantalFlow-Router': '1'
+      }
     };
     if (signal) fetchOpts.signal = signal;
 
@@ -420,6 +424,11 @@
 
       if (opts.push !== false && window.history && window.history.pushState) {
         window.history.pushState({ wsRoute: match.path, params: match.params }, '', targetFull);
+      }
+
+      // Cleanly tear down active module listeners/timers (e.g. Leaf editor) before swapping DOM
+      if (typeof window.__qfTeardownLeaf === 'function') {
+        try { window.__qfTeardownLeaf(); } catch (e) {}
       }
 
       syncMetadata(doc);

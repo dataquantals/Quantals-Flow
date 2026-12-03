@@ -122,8 +122,21 @@ export const saveWorkspace = mutation({
         updatedAt: Number.isFinite(updatedMs) ? updatedMs : now
       };
       const prev = byPageId.get(pageId);
-      if (prev) await ctx.db.patch(prev._id, rowDoc);
-      else await ctx.db.insert('leafPages', rowDoc);
+      if (prev) {
+        // Skip redundant Convex DB writes for untouched pages
+        const unchanged =
+          prev.spaceId === rowDoc.spaceId &&
+          prev.parentId === rowDoc.parentId &&
+          prev.title === rowDoc.title &&
+          prev.icon === rowDoc.icon &&
+          prev.status === rowDoc.status &&
+          prev.html === rowDoc.html &&
+          prev.author === rowDoc.author &&
+          prev.starred === rowDoc.starred;
+        if (!unchanged) await ctx.db.patch(prev._id, rowDoc);
+      } else {
+        await ctx.db.insert('leafPages', rowDoc);
+      }
     }
 
     for (const row of existingRows) {
@@ -133,5 +146,70 @@ export const saveWorkspace = mutation({
     }
 
     return { id, spaceCount, pageCount, updatedAt: now };
+  }
+});
+
+/** Patch a single Leaf page without rewriting untouched `leafPages` rows. */
+export const patchPage = mutation({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    pageId: v.string(),
+    pageJson: v.string(),
+    curPageId: v.optional(v.string()),
+    curSpaceId: v.optional(v.string()),
+    updatedAt: v.number()
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    const now = args.updatedAt || Date.now();
+    let page = null;
+    try { page = JSON.parse(args.pageJson || 'null'); } catch {}
+    if (!page || typeof page !== 'object') {
+      throw new Error('Invalid pageJson');
+    }
+
+    const existing = await ctx.db
+      .query('leafWorkspaces')
+      .withIndex('by_user', (q) => q.eq('userId', userId))
+      .first();
+
+    if (existing) {
+      let parsedPages = {};
+      try { parsedPages = JSON.parse(existing.pagesJson || '{}') || {}; } catch {}
+      parsedPages[args.pageId] = page;
+      await ctx.db.patch(existing._id, {
+        pagesJson: JSON.stringify(parsedPages),
+        curPageId: args.curPageId || existing.curPageId,
+        curSpaceId: args.curSpaceId || existing.curSpaceId,
+        pageCount: Object.keys(parsedPages).length,
+        updatedAt: now
+      });
+    }
+
+    const updatedMs = page.updated ? new Date(page.updated).getTime() : now;
+    const rowDoc = {
+      userId,
+      pageId: String(page.id || args.pageId),
+      spaceId: String(page.space || 'ws'),
+      parentId: page.parent ? String(page.parent) : undefined,
+      title: String(page.title || 'Untitled').slice(0, 200),
+      icon: page.icon ? String(page.icon).slice(0, 16) : undefined,
+      status: String(page.status || 'Draft'),
+      html: String(page.html || ''),
+      author: String(page.author || 'You'),
+      starred: Boolean(page.star),
+      updatedAt: Number.isFinite(updatedMs) ? updatedMs : now
+    };
+
+    const existingRows = await ctx.db
+      .query('leafPages')
+      .withIndex('by_user', (q) => q.eq('userId', userId))
+      .collect();
+    const prev = existingRows.find((r) => r.pageId === args.pageId);
+    if (prev) await ctx.db.patch(prev._id, rowDoc);
+    else await ctx.db.insert('leafPages', rowDoc);
+
+    return { ok: true, pageId: args.pageId, updatedAt: now };
   }
 });
