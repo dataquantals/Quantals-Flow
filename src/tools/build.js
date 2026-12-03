@@ -62,6 +62,7 @@ const ASSETS = [
   '/assets/css/mobile-ux.css',
   '/assets/js/save-state.js',
   '/assets/js/optimistic-ui.js',
+  '/assets/js/lazy-loader.js',
   '/assets/js/qf-dialog.js',
   '/assets/js/mobile-ux.js',
   '/assets/js/main.js',
@@ -101,7 +102,7 @@ const ASSETS = [
   '/assets/js/people.js',
   '/assets/js/memory.js',
   '/assets/js/templates.js',
-  '/assets/js/convex-auth-bridge.js',
+  '/assets/js/clerk-auth-bridge.js',
   '/assets/js/dash-shell.js',
   '/assets/img/logo.png',
   '/assets/img/hero-header.jpg',
@@ -190,7 +191,7 @@ function resolveMediaSlots(html) {
         }
         return (
           `<div class="qf-shot${ratioClass}">` +
-            `<img class="qf-shot__media" src="${src}" alt="${alt}" loading="lazy" />` +
+            `<img class="qf-shot__media" src="${src}" alt="${alt}" loading="lazy" decoding="async" />` +
           `</div>`
         );
       }
@@ -232,9 +233,12 @@ function render(page) {
       .replace('{{FOOTER}}', footer);
   } else {
     html = html
+      .replace('{{STYLES}}', (meta.styles || '').split(',').filter(Boolean)
+        .map((s) => `<link rel="stylesheet" href="${s.trim()}" />`)
+        .join('\n  '))
       .replace('{{CONTENT}}', body.trimEnd())
       .replace('{{SCRIPTS}}', (meta.scripts || '').split(',').filter(Boolean)
-        .map((s) => `<script src="${s.trim()}"></script>`)
+        .map((s) => `<script src="${s.trim()}" defer></script>`)
         .join('\n  '));
   }
 

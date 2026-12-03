@@ -3892,7 +3892,7 @@
     itemsHtml += activeList.map(function (mod) {
       var meta = WORKSPACE_META[mod] || { label: mod, icon: '' };
       var isAct = mod === currentActiveModule;
-      return '<div class="topbar-ws-dropdown__row">' +
+      return '<div class="topbar-ws-dropdown__row' + (isAct ? ' is-active' : '') + '">' +
         '<button class="topbar-ws-dropdown__item' + (isAct ? ' is-active' : '') + '"' +
           ' data-ws-module="' + mod + '" type="button" role="menuitem">' +
           '<span class="topbar-ws-dropdown__icon" aria-hidden="true">' + meta.icon + '</span>' +
@@ -3921,12 +3921,12 @@
 
     itemsHtml += '<div class="topbar-ws-dropdown__divider"></div>' +
       '<button class="topbar-ws-dropdown__item topbar-ws-dropdown__item--add" data-dropdown-add-ws="true" type="button" role="menuitem">' +
-        '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' +
+        '<span class="topbar-ws-dropdown__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>' +
         '<span>Add Workspace / Templates</span>' +
       '</button>' +
       '<div class="topbar-ws-dropdown__divider"></div>' +
       '<button class="topbar-ws-dropdown__item topbar-ws-dropdown__item--danger" data-dropdown-delete-ws="true" type="button" role="menuitem">' +
-        '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>' +
+        '<span class="topbar-ws-dropdown__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>' +
         '<span>Delete Workspace</span>' +
       '</button>';
     return itemsHtml;
@@ -4067,17 +4067,117 @@
     }
   });
 
+  var addWsSelectedModule = null;
+  var addWsSelectedTemplateId = '';
+
+  function getAddWsTemplatesForModule(mod) {
+    var key = String(mod || 'whiteboard').toLowerCase();
+    if (typeof window.QFGetModuleTemplates === 'function') {
+      return window.QFGetModuleTemplates(key);
+    }
+    if (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.byId === 'function') {
+      var fw = window.WorkspaceFrameworks.byId(key);
+      if (fw && Array.isArray(fw.templates)) return fw.templates.slice();
+    }
+    return [];
+  }
+
+  function updateAddWsPrimaryButton() {
+    var btn = document.getElementById('modal-add-ws-apply');
+    if (!btn) return;
+    var mod = addWsSelectedModule || currentActiveModule || DEFAULT_WORKSPACE_MODULE;
+    var meta = WORKSPACE_META[mod] || { label: mod };
+    var already = enabledModules.indexOf(mod) !== -1 || mod === currentActiveModule;
+    var hasTpl = Boolean(addWsSelectedTemplateId);
+    if (!already) {
+      btn.textContent = hasTpl ? ('Add ' + meta.label + ' with Template') : ('Add & Open ' + meta.label);
+    } else if (hasTpl) {
+      btn.textContent = 'Apply Template & Open';
+    } else {
+      btn.textContent = 'Open ' + meta.label;
+    }
+  }
+
+  function renderAddWorkspaceTemplates() {
+    var grid = document.getElementById('add-workspace-templates-grid');
+    var titleEl = document.getElementById('add-workspace-templates-title');
+    var countEl = document.getElementById('add-workspace-templates-count');
+    if (!grid) return;
+
+    var mod = addWsSelectedModule || currentActiveModule || DEFAULT_WORKSPACE_MODULE;
+    var meta = WORKSPACE_META[mod] || { label: mod, tint: '#eef2ff', ink: '#4262ff', icon: '' };
+    var templates = getAddWsTemplatesForModule(mod);
+    var already = enabledModules.indexOf(mod) !== -1 || mod === currentActiveModule;
+
+    if (titleEl) titleEl.textContent = meta.label + ' Templates';
+    if (countEl) {
+      countEl.textContent = templates.length
+        ? (templates.length + (templates.length === 1 ? ' template' : ' templates'))
+        : '';
+    }
+
+    var keepCardSvg =
+      '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#f8fafc 0%,#f1f5f9 100%);">' +
+      '<rect x="34" y="13" width="132" height="48" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="4 3"/>' +
+      '<circle cx="100" cy="37" r="11" fill="' + meta.tint + '"/>' +
+      '<path d="M96 37h8M100 33v8" stroke="' + meta.ink + '" stroke-width="1.8" stroke-linecap="round"/>' +
+      '</svg>';
+
+    var cards = [{
+      id: '',
+      label: already ? 'Keep Current Workspace' : 'Start Blank',
+      tag: already ? 'Current' : 'Blank',
+      structure: already ? 'Open without replacing items' : 'Empty ' + meta.label + ' canvas',
+      previewSvg: keepCardSvg
+    }].concat(templates);
+
+    var activeId = addWsSelectedTemplateId || '';
+    grid.innerHTML = cards.map(function (tpl) {
+      var selected = (tpl.id || '') === activeId;
+      var preview = tpl.previewSvg ||
+        ('<div style="width:100%;height:100%;display:grid;place-items:center;background:' + meta.tint + ';color:' + meta.ink + ';">' + meta.icon + '</div>');
+      var tagHtml = tpl.tag ? ('<span class="qf-ws-tpl-card__tag">' + escapeHtml(tpl.tag) + '</span>') : '';
+      var metaHtml = tpl.structure ? ('<span class="qf-ws-tpl-card__meta">' + escapeHtml(tpl.structure) + '</span>') : '';
+
+      return '<button class="qf-ws-tpl-card' + (selected ? ' is-selected' : '') + '"' +
+        ' data-add-ws-template="' + escapeHtml(tpl.id || '') + '" type="button" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '" title="' + escapeHtml(tpl.label) + '">' +
+        '<span class="qf-ws-tpl-card__preview">' +
+          preview +
+          tagHtml +
+          '<span class="qf-ws-tpl-card__check" aria-hidden="true">' +
+            '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>' +
+          '</span>' +
+        '</span>' +
+        '<span class="qf-ws-tpl-card__label">' + escapeHtml(tpl.label) + '</span>' +
+        metaHtml +
+      '</button>';
+    }).join('');
+  }
+
   function renderAddWorkspaceGrid(focusedMod) {
     var grid = document.getElementById('add-workspace-grid');
     if (!grid) return;
+    if (focusedMod) {
+      addWsSelectedModule = String(focusedMod).toLowerCase();
+    } else if (!addWsSelectedModule || PROJECT_MODULES.indexOf(addWsSelectedModule) === -1) {
+      addWsSelectedModule = currentActiveModule || DEFAULT_WORKSPACE_MODULE;
+    }
+
+    var alreadySelected = enabledModules.indexOf(addWsSelectedModule) !== -1 || addWsSelectedModule === currentActiveModule;
+    var tplsForSelected = getAddWsTemplatesForModule(addWsSelectedModule);
+    var hasValidSelectedTpl = addWsSelectedTemplateId && tplsForSelected.some(function (t) { return t.id === addWsSelectedTemplateId; });
+    if (!hasValidSelectedTpl) {
+      addWsSelectedTemplateId = alreadySelected ? '' : (tplsForSelected.length ? tplsForSelected[0].id : '');
+    }
+
     var cardsHtml = PROJECT_MODULES.map(function (mod) {
       var meta = WORKSPACE_META[mod] || { label: mod, blurb: '', tint: '#eef2ff', ink: '#4262ff', icon: '' };
       var isAdded = enabledModules.indexOf(mod) !== -1;
       var isCurrent = mod === currentActiveModule;
-      var isFocused = focusedMod && String(focusedMod).toLowerCase() === mod;
+      var isFocused = addWsSelectedModule === mod;
       var badgeClass = isCurrent ? 'qf-ws-badge qf-ws-badge--active' : (isAdded ? 'qf-ws-badge qf-ws-badge--added' : 'qf-ws-badge qf-ws-badge--add');
       var badgeText = isCurrent ? 'Active' : (isAdded ? 'Added' : '+ Add');
-      return '<button class="add-ws-card' + (isAdded ? ' is-added' : '') + (isFocused ? ' is-focused' : '') + '" data-add-ws-module="' + mod + '" type="button">' +
+      return '<button class="add-ws-card' + (isAdded ? ' is-added' : '') + (isFocused ? ' is-focused' : '') + '" data-add-ws-module="' + mod + '" type="button" aria-pressed="' + (isFocused ? 'true' : 'false') + '">' +
         '<span class="template-pick-card__icon" style="background:' + meta.tint + '; color:' + meta.ink + ';" aria-hidden="true">' + meta.icon + '</span>' +
         '<span class="template-pick-card__content">' +
           '<span class="template-pick-card__top">' +
@@ -4104,15 +4204,123 @@
       '</button>';
 
     grid.innerHTML = cardsHtml;
+    renderAddWorkspaceTemplates();
+    updateAddWsPrimaryButton();
   }
 
-  function addWorkspaceModule(mod) {
+  function applyFrameworkTemplateToModule(mod, templateId) {
+    if (!templateId) return false;
+    var normalized = String(mod || currentActiveModule || DEFAULT_WORKSPACE_MODULE).toLowerCase();
+    var titleText = (titleInput && titleInput.value) ? titleInput.value.trim() : (currentTitle || 'Project Workspace');
+
+    if (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.buildInitialWorkspace === 'function') {
+      var built = window.WorkspaceFrameworks.buildInitialWorkspace(normalized, templateId, titleText, '');
+      if (built) {
+        if (normalized === 'whiteboard' && built.whiteboardState) {
+          boardModules.whiteboard = boardModules.whiteboard || {};
+          boardModules.whiteboard.whiteboardState = built.whiteboardState;
+          if (window.WhiteboardSuite && typeof window.WhiteboardSuite.open === 'function') {
+            window.WhiteboardSuite.close();
+            openWhiteboardSuiteForCurrentBoard(titleText);
+          }
+          scheduleSave();
+          showToast('Applied Whiteboarding template');
+          return true;
+        }
+        if (normalized === 'project-planning') {
+          if (built.plan && boardId) {
+            try { localStorage.setItem('quantalflow_pp_' + boardId, JSON.stringify(built.plan)); } catch (e) {}
+          }
+          if (window.ProjectPlanningSuite) {
+            window.ProjectPlanningSuite.close();
+            window.ProjectPlanningSuite.open(boardId, titleText);
+          }
+          scheduleSave();
+          showToast('Applied Project Planning template');
+          return true;
+        }
+        if (Array.isArray(built.items) && built.items.length > 0) {
+          pushHistory();
+          clearCanvasElementsOnly();
+          restoreBoardState({
+            version: 2,
+            items: built.items,
+            connectors: Array.isArray(built.connectors) ? built.connectors : [],
+            paths: []
+          });
+          boardModules[normalized] = serializeBoardState();
+          starterDismissedByUser = true;
+          syncEmptyBoardStarter();
+          fitToScreen();
+          scheduleSave();
+          showToast('Template applied to ' + ((WORKSPACE_META[normalized] && WORKSPACE_META[normalized].label) || normalized));
+          return true;
+        }
+      }
+    }
+
+    if (normalized === 'docs') {
+      var docTitles = {
+        'doc-prd': 'Product Spec & PRD',
+        'doc-proposal': 'Project Proposal & Brief',
+        'doc-meeting': 'Meeting Notes & Decisions'
+      };
+      var docSections = {
+        'doc-prd': ['Problem Statement', 'Goals & Success Metrics', 'Functional Requirements', 'Launch Checklist'],
+        'doc-proposal': ['Executive Summary', 'Scope & Deliverables', 'Timeline & Budget', 'Stakeholder Sign-off'],
+        'doc-meeting': ['Agenda & Context', 'Discussion Highlights', 'Key Decisions', 'Action Items & Owners']
+      };
+      var heading = docTitles[templateId] || 'Project Document';
+      var sections = docSections[templateId] || ['Overview', 'Key Details', 'Next Steps'];
+      var docItems = [{
+        id: 'doc-frame-1',
+        type: 'frame',
+        x: 120,
+        y: 60,
+        w: 880,
+        h: 520,
+        color: 'mint',
+        shapeType: 'rect',
+        text: titleText + ' — ' + heading,
+        votes: 0
+      }];
+      sections.forEach(function (sec, idx) {
+        docItems.push({
+          id: 'doc-sec-' + (idx + 1),
+          type: 'sticky',
+          x: 160 + (idx % 2) * 410,
+          y: 130 + Math.floor(idx / 2) * 200,
+          w: 360,
+          color: idx % 2 === 0 ? 'mint' : 'blue',
+          text: '<strong>' + sec + '</strong><br>Add details here…',
+          votes: 0
+        });
+      });
+      pushHistory();
+      clearCanvasElementsOnly();
+      restoreBoardState({ version: 2, items: docItems, connectors: [], paths: [] });
+      boardModules[normalized] = serializeBoardState();
+      starterDismissedByUser = true;
+      syncEmptyBoardStarter();
+      fitToScreen();
+      scheduleSave();
+      showToast('Applied ' + heading + ' template');
+      return true;
+    }
+
+    return false;
+  }
+
+  function addWorkspaceModule(mod, templateId) {
     var normalized = String(mod || '').toLowerCase();
     if (PROJECT_MODULES.indexOf(normalized) === -1) return;
     var already = enabledModules.indexOf(normalized) !== -1;
     ensureModuleEnabled(normalized);
     renderSideNavWorkspaces();
     switchWorkspaceModule(normalized, true);
+    if (templateId) {
+      applyFrameworkTemplateToModule(normalized, templateId);
+    }
     if (boardId) {
       fetch('/api/boards/' + encodeURIComponent(boardId) + '/modules', {
         method: 'POST',
@@ -4125,7 +4333,7 @@
         })
       }).catch(function () {});
     }
-    if (!already) {
+    if (!already && !templateId) {
       var meta = WORKSPACE_META[normalized];
       showToast('Added ' + (meta ? meta.label : normalized) + ' to this workspace');
     }
@@ -4404,6 +4612,18 @@
           resolveInitialEnabledModules(board.state, currentActiveModule);
           syncWorkspaceSwitcherUI(currentActiveModule);
           syncUrlToTitle(board.title, currentActiveModule);
+
+          if (initialSpecificTplId) {
+            var requestedTplId = initialSpecificTplId;
+            initialSpecificTplId = '';
+            if (currentActiveModule !== 'project-planning' && currentActiveModule !== 'whiteboard') {
+              if (window.WhiteboardSuite) window.WhiteboardSuite.close();
+              if (window.ProjectPlanningSuite) window.ProjectPlanningSuite.close();
+            }
+            if (applyFrameworkTemplateToModule(currentActiveModule, requestedTplId)) {
+              return;
+            }
+          }
 
           if (currentActiveModule === 'project-planning') {
             if (window.WhiteboardSuite) window.WhiteboardSuite.close();
@@ -5212,8 +5432,41 @@
       var card = e.target.closest('[data-add-ws-module]');
       if (!card) return;
       var mod = card.dataset.addWsModule;
+      if (mod) {
+        addWsSelectedTemplateId = '';
+        renderAddWorkspaceGrid(mod);
+      }
+    });
+    document.getElementById('add-workspace-grid')?.addEventListener('dblclick', function (e) {
+      var card = e.target.closest('[data-add-ws-module]');
+      if (!card) return;
+      var mod = card.dataset.addWsModule;
+      if (mod) {
+        renderAddWorkspaceGrid(mod);
+        closeModal(modalAddWs);
+        addWorkspaceModule(mod, addWsSelectedTemplateId);
+      }
+    });
+    document.getElementById('add-workspace-templates-grid')?.addEventListener('click', function (e) {
+      var tplBtn = e.target.closest('[data-add-ws-template]');
+      if (!tplBtn) return;
+      addWsSelectedTemplateId = tplBtn.getAttribute('data-add-ws-template') || '';
+      renderAddWorkspaceTemplates();
+      updateAddWsPrimaryButton();
+    });
+    document.getElementById('add-workspace-templates-grid')?.addEventListener('dblclick', function (e) {
+      var tplBtn = e.target.closest('[data-add-ws-template]');
+      if (!tplBtn) return;
+      addWsSelectedTemplateId = tplBtn.getAttribute('data-add-ws-template') || '';
+      var mod = addWsSelectedModule || currentActiveModule || DEFAULT_WORKSPACE_MODULE;
       closeModal(modalAddWs);
-      if (mod) addWorkspaceModule(mod);
+      addWorkspaceModule(mod, addWsSelectedTemplateId);
+    });
+    document.getElementById('modal-add-ws-apply')?.addEventListener('click', function (e) {
+      e.preventDefault();
+      var mod = addWsSelectedModule || currentActiveModule || DEFAULT_WORKSPACE_MODULE;
+      closeModal(modalAddWs);
+      addWorkspaceModule(mod, addWsSelectedTemplateId);
     });
   }
 
@@ -5424,6 +5677,11 @@
     if (type === 'mindmap') {
       var urlParamsNow = new URLSearchParams(window.location.search || '');
       var edrawId = urlParamsNow.get('edraw') || urlParamsNow.get('tpl') || initialSpecificTplId || '';
+      if (edrawId && !Array.isArray(window.QFEdrawMindMapTemplates) && window.QFLazy) {
+        window.QFLazy.loadScript('/assets/js/mindmap-templates-catalog.js', {
+          check: function () { return Array.isArray(window.QFEdrawMindMapTemplates); }
+        }).catch(function () {});
+      }
       var edrawTpl = null;
       if (edrawId && Array.isArray(window.QFEdrawMindMapTemplates)) {
         for (var ei = 0; ei < window.QFEdrawMindMapTemplates.length; ei += 1) {

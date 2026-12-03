@@ -488,7 +488,29 @@
     createModal.style.display = 'none';
   }
 
-  function openCreateBoardModal(defaultFrameworkId) {
+  async function openCreateBoardModal(defaultFrameworkId) {
+    if (!frameworkList.length && window.QFLazy) {
+      if (createModal) {
+        createModal.hidden = false;
+        createModal.classList.add('is-open');
+        createModal.style.display = 'grid';
+        if (templatesGrid) templatesGrid.innerHTML = window.QFLazy.createRouteSkeleton();
+      }
+      try {
+        await window.QFLazy.ensureTemplateCatalogs();
+        frameworkList = Array.isArray(window.WorkspaceFrameworks) ? window.WorkspaceFrameworks : [];
+        if (frameworkList.length && !selectedFrameworkId) selectedFrameworkId = frameworkList[0].id;
+      } catch (err) {
+        if (templatesGrid && window.QFLazy) {
+          templatesGrid.innerHTML = '';
+          window.QFLazy.showRetryBanner(templatesGrid, 'Could not load workspace templates.', function () {
+            openCreateBoardModal(defaultFrameworkId);
+          });
+        }
+        return;
+      }
+    }
+
     var fallback = defaultFrameworkId || (frameworkList[0] && frameworkList[0].id) || '';
     var framework = window.WorkspaceFrameworks && window.WorkspaceFrameworks.byId
       ? window.WorkspaceFrameworks.byId(fallback)
@@ -811,6 +833,9 @@
             if (k.indexOf('quantalflow_') === 0) localStorage.removeItem(k);
           });
           sessionStorage.clear();
+          if (window.Clerk && window.Clerk.signOut) {
+            await window.Clerk.signOut();
+          }
           await fetch('/api/auth/logout', {
             method: 'POST',
             credentials: 'same-origin'

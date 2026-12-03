@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { config } from './config.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -185,6 +186,9 @@ export function resolveStaticPath(urlPath) {
   return candidate;
 }
 
+const COMPRESSIBLE_EXT = new Set(['.html', '.css', '.js', '.json', '.svg', '.txt', '.map']);
+const VERSIONED_QUERY_RE = /[?&]v=[0-9a-f]{6,16}(?:&|$)/i;
+
 export function sendFile(res, filePath, req) {
   const ext = path.extname(filePath).toLowerCase();
   const type = MIME[ext] || 'application/octet-stream';
@@ -193,13 +197,24 @@ export function sendFile(res, filePath, req) {
   // A weak ETag derived from size and mtime. Enough to detect edits without
   // hashing the file on every request.
   const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}"`;
+  const reqUrl = String((req && req.url) || '');
+  const isFingerprinted = ext !== '.html' && VERSIONED_QUERY_RE.test(reqUrl);
 
   res.setHeader('ETag', etag);
   res.setHeader('Last-Modified', stat.mtime.toUTCString());
-  // Revalidate every time: cheap 304s, and edits always show up.
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader(
+    'Cache-Control',
+    isFingerprinted ? 'public, max-age=31536000, immutable' : 'no-cache'
+  );
   res.setHeader('Content-Type', type);
   res.setHeader('Accept-Ranges', 'bytes');
+
+  const inm = req && req.headers && req.headers['if-none-match'];
+  if (inm && inm === etag) {
+    res.writeHead(304);
+    res.end();
+    return;
+  }
 
   const rangeHeader = req && req.headers && req.headers.range;
   if (rangeHeader && typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
@@ -211,6 +226,27 @@ export function sendFile(res, filePath, req) {
       res.setHeader('Content-Length', end - start + 1);
       res.writeHead(206);
       fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+  }
+
+  const acceptEncoding = String((req && req.headers && req.headers['accept-encoding']) || '');
+  if (COMPRESSIBLE_EXT.has(ext) && stat.size >= 1024) {
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (/\bbr\b/i.test(acceptEncoding)) {
+      res.setHeader('Content-Encoding', 'br');
+      res.writeHead(200);
+      fs.createReadStream(filePath)
+        .pipe(zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }))
+        .pipe(res);
+      return;
+    }
+    if (/\bgzip\b/i.test(acceptEncoding)) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.writeHead(200);
+      fs.createReadStream(filePath)
+        .pipe(zlib.createGzip({ level: 6 }))
+        .pipe(res);
       return;
     }
   }

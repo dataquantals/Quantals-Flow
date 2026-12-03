@@ -149,13 +149,183 @@
   }
 
   /* ---- Global "Add Workspace & Templates" Modal (Convex-synced across all workspace pages) ---- */
+  var EXTRA_MODULE_TEMPLATES = {
+    docs: [
+      {
+        id: 'doc-prd',
+        label: 'Product Spec & PRD',
+        tag: 'Recommended',
+        blurb: 'Structured problem statement, goals, requirements, and launch checklist.',
+        structure: 'Goals \u2022 Requirements \u2022 Milestones',
+        previewSvg:
+          '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#ecfdf5 0%,#f8fafc 100%);">' +
+          '<rect x="26" y="10" width="148" height="54" rx="6" fill="#fff" stroke="#10b981" stroke-width="1.3"/>' +
+          '<rect x="38" y="19" width="66" height="6" rx="3" fill="#059669"/>' +
+          '<rect x="38" y="31" width="124" height="4" rx="2" fill="#cbd5e1"/>' +
+          '<rect x="38" y="40" width="110" height="4" rx="2" fill="#cbd5e1"/>' +
+          '<rect x="38" y="49" width="84" height="4" rx="2" fill="#94a3b8"/>' +
+          '</svg>'
+      },
+      {
+        id: 'doc-proposal',
+        label: 'Project Proposal & Brief',
+        tag: 'Strategy',
+        blurb: 'Executive summary, scope, budget, and stakeholder sign-off sections.',
+        structure: 'Summary \u2022 Scope \u2022 Timeline',
+        previewSvg:
+          '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#eff6ff 0%,#f0fdf4 100%);">' +
+          '<rect x="20" y="12" width="72" height="50" rx="6" fill="#fff" stroke="#059669" stroke-width="1.2"/>' +
+          '<rect x="104" y="12" width="76" height="22" rx="5" fill="#d1fae5" stroke="#10b981" stroke-width="1.1"/>' +
+          '<rect x="104" y="40" width="76" height="22" rx="5" fill="#fff" stroke="#cbd5e1" stroke-width="1.1"/>' +
+          '<rect x="30" y="22" width="44" height="5" rx="2.5" fill="#0f172a"/>' +
+          '<rect x="30" y="33" width="52" height="4" rx="2" fill="#94a3b8"/>' +
+          '<rect x="30" y="42" width="46" height="4" rx="2" fill="#cbd5e1"/>' +
+          '</svg>'
+      },
+      {
+        id: 'doc-meeting',
+        label: 'Meeting Notes & Decisions',
+        tag: 'Team',
+        blurb: 'Agenda, discussion highlights, owners, and action items.',
+        structure: 'Agenda \u2022 Decisions \u2022 Actions',
+        previewSvg:
+          '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#f8fafc 0%,#ecfdf5 100%);">' +
+          '<rect x="24" y="12" width="152" height="50" rx="6" fill="#fff" stroke="#cbd5e1" stroke-width="1.2"/>' +
+          '<circle cx="38" cy="26" r="4" fill="#10b981"/>' +
+          '<rect x="48" y="23" width="112" height="5" rx="2.5" fill="#334155"/>' +
+          '<circle cx="38" cy="40" r="4" fill="#3b82f6"/>' +
+          '<rect x="48" y="37" width="96" height="5" rx="2.5" fill="#94a3b8"/>' +
+          '<circle cx="38" cy="54" r="4" fill="#f59e0b"/>' +
+          '<rect x="48" y="51" width="84" height="4" rx="2" fill="#cbd5e1"/>' +
+          '</svg>'
+      }
+    ],
+    leaf: [
+      {
+        id: 'leaf-project-wiki',
+        label: 'Project Knowledge Hub',
+        tag: 'Recommended',
+        blurb: 'Central wiki page with overview, linked docs, and team conventions.',
+        structure: 'Wiki \u2022 Links \u2022 Decisions',
+        previewSvg:
+          '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#f0fdf4 0%,#ecfdf5 100%);">' +
+          '<rect x="20" y="10" width="46" height="54" rx="5" fill="#dcfce7" stroke="#86efac" stroke-width="1.1"/>' +
+          '<rect x="74" y="10" width="106" height="54" rx="5" fill="#fff" stroke="#16a34a" stroke-width="1.2"/>' +
+          '<rect x="84" y="20" width="54" height="6" rx="3" fill="#15803d"/>' +
+          '<rect x="84" y="32" width="84" height="4" rx="2" fill="#cbd5e1"/>' +
+          '<rect x="84" y="41" width="76" height="4" rx="2" fill="#cbd5e1"/>' +
+          '<rect x="84" y="50" width="60" height="4" rx="2" fill="#94a3b8"/>' +
+          '</svg>'
+      },
+      {
+        id: 'leaf-sop',
+        label: 'Standard Operating Procedure',
+        tag: 'Playbook',
+        blurb: 'Step-by-step runbook, owners, and verification checklist.',
+        structure: 'Steps \u2022 Owners \u2022 Checklist',
+        previewSvg:
+          '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#f8fafc 0%,#f0fdf4 100%);">' +
+          '<rect x="24" y="12" width="152" height="50" rx="6" fill="#fff" stroke="#86efac" stroke-width="1.2"/>' +
+          '<rect x="36" y="22" width="10" height="10" rx="3" fill="#16a34a"/>' +
+          '<rect x="54" y="24" width="106" height="5" rx="2.5" fill="#334155"/>' +
+          '<rect x="36" y="38" width="10" height="10" rx="3" fill="#bbf7d0" stroke="#16a34a" stroke-width="1"/>' +
+          '<rect x="54" y="40" width="90" height="5" rx="2.5" fill="#94a3b8"/>' +
+          '</svg>'
+      },
+      {
+        id: 'leaf-notes',
+        label: 'Blank Leaf Page',
+        tag: 'Blank',
+        blurb: 'Start with a clean collaborative Leaf page linked to this project.',
+        structure: 'Clean Page',
+        previewSvg:
+          '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:#f8fafc;">' +
+          '<rect x="38" y="12" width="124" height="50" rx="6" fill="#fff" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>' +
+          '<path d="M100 29v16M92 37h16" stroke="#15803d" stroke-width="1.8" stroke-linecap="round"/>' +
+          '</svg>'
+      }
+    ]
+  };
+
+  var frameworksLoadPromise = null;
+  function loadScriptOnce(src) {
+    return new Promise(function (resolve) {
+      var existing = document.querySelector('script[src^="' + src + '"]');
+      if (existing) {
+        if (existing.dataset.qfLoaded === '1') { resolve(); return; }
+        existing.addEventListener('load', function () { resolve(); }, { once: true });
+        existing.addEventListener('error', function () { resolve(); }, { once: true });
+        setTimeout(resolve, 1800);
+        return;
+      }
+      var s = document.createElement('script');
+      s.src = src;
+      s.async = false;
+      s.onload = function () { s.dataset.qfLoaded = '1'; resolve(); };
+      s.onerror = function () { resolve(); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureWorkspaceFrameworksLoaded() {
+    if (Array.isArray(window.WorkspaceFrameworks) && window.WorkspaceFrameworks.length) {
+      return Promise.resolve(true);
+    }
+    if (frameworksLoadPromise) return frameworksLoadPromise;
+    frameworksLoadPromise = loadScriptOnce('/assets/js/mindmap-templates-catalog.js')
+      .then(function () { return loadScriptOnce('/assets/js/template-blueprints.js'); })
+      .then(function () { return loadScriptOnce('/assets/js/workspace-frameworks.js'); })
+      .then(function () { return Boolean(window.WorkspaceFrameworks); });
+    return frameworksLoadPromise;
+  }
+
+  function getTemplatesForModule(modKey) {
+    var key = String(modKey || 'whiteboard').toLowerCase();
+    if (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.byId === 'function') {
+      var fw = window.WorkspaceFrameworks.byId(key);
+      if (fw && Array.isArray(fw.templates) && fw.templates.length) {
+        return fw.templates.slice();
+      }
+    }
+    if (EXTRA_MODULE_TEMPLATES[key]) {
+      return EXTRA_MODULE_TEMPLATES[key].slice();
+    }
+    return [];
+  }
+
+  window.QFGetModuleTemplates = getTemplatesForModule;
+  window.QFEnsureWorkspaceFrameworks = ensureWorkspaceFrameworksLoaded;
+
+  function escapeModalHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   var wsModalState = {
     project: null,
     enabledModules: ['whiteboard', 'project-planning', 'mindmap', 'perspective', 'brainstorm', 'leaf'],
     activeModule: 'whiteboard',
     focusedModule: null,
+    selectedModule: 'whiteboard',
+    selectedTemplateId: '',
+    loadingTemplates: false,
     busy: false
   };
+
+  function isModuleAlreadyAdded(modKey) {
+    return wsModalState.activeModule === modKey || wsModalState.enabledModules.indexOf(modKey) !== -1;
+  }
+
+  function getSelectedModuleMeta() {
+    var key = wsModalState.selectedModule || wsModalState.activeModule || 'whiteboard';
+    for (var i = 0; i < WORKSPACE_MODULE_CATALOG.length; i += 1) {
+      if (WORKSPACE_MODULE_CATALOG[i].key === key) return WORKSPACE_MODULE_CATALOG[i];
+    }
+    return WORKSPACE_MODULE_CATALOG[0];
+  }
 
   function ensureGlobalAddWorkspaceModal() {
     var backdrop = document.getElementById('qf-global-add-workspace-modal');
@@ -169,15 +339,30 @@
       '<div class="qf-ws-modal" role="dialog" aria-modal="true" aria-labelledby="qf-ws-modal-heading">' +
         '<button class="qf-ws-modal__close" id="qf-ws-modal-close" type="button" aria-label="Close modal">&times;</button>' +
         '<h3 class="qf-ws-modal__title" id="qf-ws-modal-heading">Add Workspace &amp; Templates</h3>' +
-        '<p class="qf-ws-modal__sub">Add or switch to a workspace module in this project, or insert a starter template:</p>' +
+        '<p class="qf-ws-modal__sub">Select a workspace module below, then choose a starter template to apply:</p>' +
         '<div class="qf-ws-modal__project-pill" id="qf-ws-modal-project-pill">Syncing active project…</div>' +
-        '<div class="qf-ws-modal__grid" id="qf-ws-modal-grid"></div>' +
+        '<div class="qf-ws-modal__scroll">' +
+          '<div class="qf-ws-modal__grid" id="qf-ws-modal-grid"></div>' +
+          '<div class="qf-ws-templates" id="qf-ws-modal-templates">' +
+            '<div class="qf-ws-templates__head">' +
+              '<span class="qf-ws-templates__title-wrap">' +
+                '<h4 class="qf-ws-templates__title" id="qf-ws-modal-templates-title">Starter Templates</h4>' +
+                '<span class="qf-ws-templates__count" id="qf-ws-modal-templates-count"></span>' +
+              '</span>' +
+              '<span class="qf-ws-templates__hint">Click a template to choose, or double-click to open</span>' +
+            '</div>' +
+            '<div class="qf-ws-templates__grid" id="qf-ws-modal-templates-grid" role="radiogroup" aria-label="Starter templates"></div>' +
+          '</div>' +
+        '</div>' +
         '<div class="qf-ws-modal__foot">' +
           '<button class="btn btn--ghost" id="qf-ws-modal-browse-templates" type="button" style="display:inline-flex;align-items:center;gap:7px;">' +
             '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>' +
             '<span>Browse All Canvas Templates&hellip;</span>' +
           '</button>' +
-          '<button class="btn btn--ghost" id="qf-ws-modal-cancel" type="button">Close</button>' +
+          '<div class="qf-ws-modal__foot-actions">' +
+            '<button class="btn btn--ghost" id="qf-ws-modal-cancel" type="button">Close</button>' +
+            '<button class="qf-ws-modal__primary-btn" id="qf-ws-modal-apply" type="button">Open Workspace</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
 
@@ -204,6 +389,13 @@
       window.location.href = '/resources/templates/';
     });
 
+    backdrop.querySelector('#qf-ws-modal-apply').addEventListener('click', function () {
+      if (wsModalState.busy) return;
+      var modKey = wsModalState.selectedModule || wsModalState.activeModule || 'whiteboard';
+      var activeCard = backdrop.querySelector('[data-qf-ws-module="' + modKey + '"]');
+      handleGlobalWorkspaceModuleAction(modKey, wsModalState.selectedTemplateId || '', activeCard, closeModal);
+    });
+
     backdrop.querySelector('#qf-ws-modal-grid').addEventListener('click', function (e) {
       var tplBtn = e.target.closest('[data-qf-open-templates]');
       if (tplBtn) {
@@ -214,10 +406,138 @@
       var card = e.target.closest('[data-qf-ws-module]');
       if (!card || wsModalState.busy) return;
       var modKey = card.getAttribute('data-qf-ws-module');
-      handleGlobalWorkspaceModuleAction(modKey, card, closeModal);
+      selectGlobalModalModule(modKey);
+    });
+
+    backdrop.querySelector('#qf-ws-modal-grid').addEventListener('dblclick', function (e) {
+      var card = e.target.closest('[data-qf-ws-module]');
+      if (!card || wsModalState.busy) return;
+      var modKey = card.getAttribute('data-qf-ws-module');
+      selectGlobalModalModule(modKey);
+      handleGlobalWorkspaceModuleAction(modKey, wsModalState.selectedTemplateId || '', card, closeModal);
+    });
+
+    backdrop.querySelector('#qf-ws-modal-templates-grid').addEventListener('click', function (e) {
+      var tplCard = e.target.closest('[data-qf-ws-template]');
+      if (!tplCard || wsModalState.busy) return;
+      wsModalState.selectedTemplateId = tplCard.getAttribute('data-qf-ws-template') || '';
+      renderGlobalAddWorkspaceTemplates();
+      updateGlobalModalPrimaryButton();
+    });
+
+    backdrop.querySelector('#qf-ws-modal-templates-grid').addEventListener('dblclick', function (e) {
+      var tplCard = e.target.closest('[data-qf-ws-template]');
+      if (!tplCard || wsModalState.busy) return;
+      wsModalState.selectedTemplateId = tplCard.getAttribute('data-qf-ws-template') || '';
+      var modKey = wsModalState.selectedModule || wsModalState.activeModule || 'whiteboard';
+      var activeCard = backdrop.querySelector('[data-qf-ws-module="' + modKey + '"]');
+      handleGlobalWorkspaceModuleAction(modKey, wsModalState.selectedTemplateId, activeCard, closeModal);
     });
 
     return backdrop;
+  }
+
+  function selectGlobalModalModule(modKey) {
+    wsModalState.selectedModule = modKey || 'whiteboard';
+    wsModalState.focusedModule = wsModalState.selectedModule;
+    var templates = getTemplatesForModule(wsModalState.selectedModule);
+    if (isModuleAlreadyAdded(wsModalState.selectedModule)) {
+      wsModalState.selectedTemplateId = '';
+    } else {
+      wsModalState.selectedTemplateId = templates.length ? templates[0].id : '';
+    }
+    renderGlobalAddWorkspaceCards();
+    renderGlobalAddWorkspaceTemplates();
+    updateGlobalModalPrimaryButton();
+  }
+
+  function updateGlobalModalPrimaryButton() {
+    var btn = document.getElementById('qf-ws-modal-apply');
+    if (!btn) return;
+    var meta = getSelectedModuleMeta();
+    var already = isModuleAlreadyAdded(meta.key);
+    var hasTpl = Boolean(wsModalState.selectedTemplateId);
+    if (wsModalState.busy) {
+      btn.disabled = true;
+      btn.textContent = 'Opening…';
+      return;
+    }
+    btn.disabled = false;
+    if (!already) {
+      btn.textContent = hasTpl ? ('Add ' + meta.label + ' with Template') : ('Add & Open ' + meta.label);
+    } else if (hasTpl) {
+      btn.textContent = 'Apply Template & Open';
+    } else {
+      btn.textContent = 'Open ' + meta.label;
+    }
+  }
+
+  function renderGlobalAddWorkspaceTemplates() {
+    var grid = document.getElementById('qf-ws-modal-templates-grid');
+    var titleEl = document.getElementById('qf-ws-modal-templates-title');
+    var countEl = document.getElementById('qf-ws-modal-templates-count');
+    if (!grid) return;
+
+    var meta = getSelectedModuleMeta();
+    var modKey = meta.key;
+    var templates = getTemplatesForModule(modKey);
+    var already = isModuleAlreadyAdded(modKey);
+
+    if (titleEl) {
+      titleEl.textContent = meta.label + ' Templates';
+    }
+    if (countEl) {
+      countEl.textContent = templates.length
+        ? (templates.length + (templates.length === 1 ? ' template' : ' templates'))
+        : (wsModalState.loadingTemplates ? 'Loading…' : '');
+    }
+
+    if (!templates.length && wsModalState.loadingTemplates) {
+      grid.innerHTML = '<div class="qf-ws-templates__loading">Loading starter templates for ' + escapeModalHtml(meta.label) + '…</div>';
+      return;
+    }
+
+    var keepCardSvg =
+      '<svg viewBox="0 0 200 74" width="100%" height="74" fill="none" style="background:linear-gradient(135deg,#f8fafc 0%,#f1f5f9 100%);">' +
+      '<rect x="34" y="13" width="132" height="48" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="4 3"/>' +
+      '<circle cx="100" cy="37" r="11" fill="' + meta.tint + '"/>' +
+      '<path d="M96 37h8M100 33v8" stroke="' + meta.ink + '" stroke-width="1.8" stroke-linecap="round"/>' +
+      '</svg>';
+
+    var cards = [];
+    cards.push({
+      id: '',
+      label: already ? 'Keep Current Workspace' : 'Start Blank',
+      tag: already ? 'Current' : 'Blank',
+      structure: already ? 'Open without replacing items' : 'Empty ' + meta.label + ' canvas',
+      previewSvg: keepCardSvg
+    });
+
+    templates.forEach(function (tpl) {
+      cards.push(tpl);
+    });
+
+    var activeId = wsModalState.selectedTemplateId || '';
+    grid.innerHTML = cards.map(function (tpl) {
+      var selected = (tpl.id || '') === activeId;
+      var preview = tpl.previewSvg ||
+        ('<div style="width:100%;height:100%;display:grid;place-items:center;background:' + meta.tint + ';color:' + meta.ink + ';">' + meta.icon + '</div>');
+      var tagHtml = tpl.tag ? ('<span class="qf-ws-tpl-card__tag">' + escapeModalHtml(tpl.tag) + '</span>') : '';
+      var metaHtml = tpl.structure ? ('<span class="qf-ws-tpl-card__meta">' + escapeModalHtml(tpl.structure) + '</span>') : '';
+
+      return '<button class="qf-ws-tpl-card' + (selected ? ' is-selected' : '') + '"' +
+        ' data-qf-ws-template="' + escapeModalHtml(tpl.id || '') + '" type="button" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '" title="' + escapeModalHtml(tpl.label) + '">' +
+        '<span class="qf-ws-tpl-card__preview">' +
+          preview +
+          tagHtml +
+          '<span class="qf-ws-tpl-card__check" aria-hidden="true">' +
+            '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>' +
+          '</span>' +
+        '</span>' +
+        '<span class="qf-ws-tpl-card__label">' + escapeModalHtml(tpl.label) + '</span>' +
+        metaHtml +
+      '</button>';
+    }).join('');
   }
 
   function renderGlobalAddWorkspaceCards() {
@@ -231,16 +551,18 @@
         : 'Current Project Workspace';
     }
 
+    var selectedKey = wsModalState.selectedModule || wsModalState.focusedModule || wsModalState.activeModule || 'whiteboard';
+
     var cardsHtml = WORKSPACE_MODULE_CATALOG.map(function (meta) {
       var isCurrent = wsModalState.activeModule === meta.key;
       var isAdded = isCurrent || wsModalState.enabledModules.indexOf(meta.key) !== -1;
-      var isFocused = wsModalState.focusedModule === meta.key;
+      var isFocused = selectedKey === meta.key;
       var badgeClass = isCurrent
         ? 'qf-ws-badge qf-ws-badge--active'
         : (isAdded ? 'qf-ws-badge qf-ws-badge--added' : 'qf-ws-badge qf-ws-badge--add');
       var badgeText = isCurrent ? 'Active' : (isAdded ? 'Added' : '+ Add');
 
-      return '<button class="qf-ws-modal__card' + (isFocused ? ' is-focused' : '') + '" data-qf-ws-module="' + meta.key + '" type="button">' +
+      return '<button class="qf-ws-modal__card' + (isFocused ? ' is-focused' : '') + '" data-qf-ws-module="' + meta.key + '" type="button" aria-pressed="' + (isFocused ? 'true' : 'false') + '">' +
         '<span class="qf-ws-modal__icon" style="background:' + meta.tint + ';color:' + meta.ink + ';" aria-hidden="true">' + meta.icon + '</span>' +
         '<span class="qf-ws-modal__body">' +
           '<span class="qf-ws-modal__top">' +
@@ -267,13 +589,6 @@
       '</button>';
 
     grid.innerHTML = cardsHtml;
-
-    if (wsModalState.focusedModule) {
-      var focusedEl = grid.querySelector('[data-qf-ws-module="' + wsModalState.focusedModule + '"]');
-      if (focusedEl && typeof focusedEl.scrollIntoView === 'function') {
-        focusedEl.scrollIntoView({ block: 'nearest' });
-      }
-    }
   }
 
   async function hydrateActiveProjectForModal() {
@@ -289,17 +604,46 @@
       wsModalState.enabledModules = Array.isArray(latest.enabledModules) && latest.enabledModules.length
         ? latest.enabledModules.slice()
         : [wsModalState.activeModule];
+      if (!wsModalState.focusedModule) {
+        wsModalState.selectedModule = wsModalState.activeModule;
+      }
       renderGlobalAddWorkspaceCards();
+      renderGlobalAddWorkspaceTemplates();
+      updateGlobalModalPrimaryButton();
     } catch (err) {}
   }
 
-  async function handleGlobalWorkspaceModuleAction(modKey, cardEl, closeModal) {
+  async function handleGlobalWorkspaceModuleAction(modKey, templateId, cardEl, closeModal) {
     wsModalState.busy = true;
     if (cardEl) cardEl.classList.add('is-busy');
+    updateGlobalModalPrimaryButton();
     try {
       var targetBoard = wsModalState.project;
       if (!targetBoard || !targetBoard.id) {
         var meta = WORKSPACE_MODULE_CATALOG.find(function (m) { return m.key === modKey; }) || { label: 'Project Workspace' };
+        var initialState = {
+          version: 2,
+          items: [],
+          connectors: [],
+          paths: [],
+          enabledModules: [modKey],
+          activeModule: modKey,
+          workspaceMode: modKey === 'project-planning' ? 'project-planning' : 'canvas'
+        };
+        if (templateId && window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.buildInitialWorkspace === 'function') {
+          try {
+            var built = window.WorkspaceFrameworks.buildInitialWorkspace(modKey, templateId, meta.label + ' Workspace', '');
+            if (built) {
+              initialState.items = Array.isArray(built.items) ? built.items : [];
+              initialState.connectors = Array.isArray(built.connectors) ? built.connectors : [];
+              initialState.selectedTemplate = templateId;
+              if (built.whiteboardState) {
+                initialState.modules = initialState.modules || {};
+                initialState.modules.whiteboard = { whiteboardState: built.whiteboardState };
+              }
+            }
+          } catch (e) {}
+        }
         var createRes = await fetch('/api/boards', {
           method: 'POST',
           credentials: 'same-origin',
@@ -307,15 +651,7 @@
           body: JSON.stringify({
             title: meta.label + ' Workspace',
             category: 'Strategy & Planning',
-            state: {
-              version: 2,
-              items: [],
-              connectors: [],
-              paths: [],
-              enabledModules: [modKey],
-              activeModule: modKey,
-              workspaceMode: modKey === 'project-planning' ? 'project-planning' : 'canvas'
-            }
+            state: initialState
           })
         });
         if (createRes.ok) {
@@ -349,32 +685,59 @@
 
       var boardId = targetBoard && targetBoard.id ? targetBoard.id : '';
       var boardTitle = targetBoard && targetBoard.title ? targetBoard.title : 'Project Workspace';
+      var tplParam = templateId ? ('&tpl=' + encodeURIComponent(templateId)) : '';
       closeModal();
 
       if (modKey === 'leaf') {
-        window.location.href = '/dashboard/leaf/' +
-          (boardId ? ('?board=' + encodeURIComponent(boardId) + '&title=' + encodeURIComponent(boardTitle)) : '');
+        var leafQuery = [];
+        if (boardId) leafQuery.push('board=' + encodeURIComponent(boardId));
+        if (boardTitle) leafQuery.push('title=' + encodeURIComponent(boardTitle));
+        if (templateId) leafQuery.push('tpl=' + encodeURIComponent(templateId));
+        window.location.href = '/dashboard/leaf/' + (leafQuery.length ? ('?' + leafQuery.join('&')) : '');
         return;
       }
       if (boardId) {
-        window.location.href = '/app/?board=' + encodeURIComponent(boardId) + '&module=' + encodeURIComponent(modKey);
+        window.location.href = '/app/?board=' + encodeURIComponent(boardId) + '&module=' + encodeURIComponent(modKey) + tplParam;
       } else {
-        window.location.href = '/app/?module=' + encodeURIComponent(modKey);
+        window.location.href = '/app/?module=' + encodeURIComponent(modKey) + tplParam;
       }
     } finally {
       wsModalState.busy = false;
       if (cardEl) cardEl.classList.remove('is-busy');
+      updateGlobalModalPrimaryButton();
     }
   }
 
   function openGlobalAddWorkspaceModal(focusedMod) {
     wsModalState.focusedModule = focusedMod || null;
+    wsModalState.selectedModule = focusedMod || wsModalState.activeModule || 'whiteboard';
     var backdrop = ensureGlobalAddWorkspaceModal();
+    var initialTemplates = getTemplatesForModule(wsModalState.selectedModule);
+    wsModalState.selectedTemplateId = isModuleAlreadyAdded(wsModalState.selectedModule)
+      ? ''
+      : (initialTemplates.length ? initialTemplates[0].id : '');
+    wsModalState.loadingTemplates = !Array.isArray(window.WorkspaceFrameworks) || !window.WorkspaceFrameworks.length;
+
     renderGlobalAddWorkspaceCards();
+    renderGlobalAddWorkspaceTemplates();
+    updateGlobalModalPrimaryButton();
+
     backdrop.hidden = false;
     requestAnimationFrame(function () {
       backdrop.classList.add('is-open');
     });
+
+    if (wsModalState.loadingTemplates) {
+      ensureWorkspaceFrameworksLoaded().then(function () {
+        wsModalState.loadingTemplates = false;
+        if (!isModuleAlreadyAdded(wsModalState.selectedModule) && !wsModalState.selectedTemplateId) {
+          var loadedTpls = getTemplatesForModule(wsModalState.selectedModule);
+          if (loadedTpls.length) wsModalState.selectedTemplateId = loadedTpls[0].id;
+        }
+        renderGlobalAddWorkspaceTemplates();
+        updateGlobalModalPrimaryButton();
+      });
+    }
     hydrateActiveProjectForModal();
   }
 
@@ -768,6 +1131,7 @@
               if (k.indexOf('quantalflow_') === 0) localStorage.removeItem(k);
             });
             sessionStorage.clear();
+            if (window.Clerk && window.Clerk.signOut) await window.Clerk.signOut();
             await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
           } catch (e) {}
           window.location.replace('/login/?logged_out=1');

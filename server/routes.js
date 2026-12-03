@@ -30,7 +30,7 @@ import {
   regenerateSession,
   regenerateSessionAsync,
   publicUser,
-  findOrCreateOAuthUser,
+  findOrCreateClerkUser,
   markUserOnboardingComplete
 } from './auth.js';
 import {
@@ -219,25 +219,7 @@ import {
   getClientIp
 } from './http.js';
 import { config } from './config.js';
-async function callConvexAuthFn(kind, fnPath, args = {}, accessToken = '') {
-  const baseUrl = String(config.convex.cloudUrl || '').replace(/\/+$/, '');
-  if (!baseUrl) throw new Error('CONVEX_URL is not configured.');
-  const headers = { 'Content-Type': 'application/json' };
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  const res = await fetch(`${baseUrl}/api/${kind}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ path: fnPath, args, format: 'json' })
-  });
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok || payload.status === 'error') {
-    const msg = payload.errorMessage || payload.message || `Convex Auth call failed (${res.status})`;
-    const err = new Error(msg);
-    err.status = res.status >= 400 ? res.status : 500;
-    throw err;
-  }
-  return payload.value !== undefined ? payload.value : payload;
-}
+import { verifyClerkSessionToken, fetchClerkIdentity } from './clerk.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIN_PASSWORD = 6;
@@ -777,32 +759,55 @@ export function createApi(limiter) {
     /** GET /api/auth/config */
     authConfig(req, res) {
       return sendJson(res, 200, {
-        authProvider: 'convex-auth-2.0',
-        googleEnabled: true,
-        passkeyEnabled: true,
+        authProvider: 'convex',
+        clerkAppId: config.clerk.appId,
+        clerkPublishableKey: config.clerk.publishableKey || null,
         convexCloudUrl: config.convex.cloudUrl,
-        convexSiteUrl: config.convex.siteUrl,
-        passkeyRpId: config.convexAuth.passkeyRpId
+        convexSiteUrl: config.convex.siteUrl
       });
     },
 
-    /** Helper: establish QuantalFlow session from a verified Convex Auth 2.0 access token */
-    async _establishConvexAuthSession(req, res, { accessToken, refreshToken, providerLabel, fallbackUsername }) {
+    /** POST /api/auth/clerk-sync */
+    async clerkSync(req, res) {
       const ip = getClientIp(req);
-      const viewer = await callConvexAuthFn('query', 'users:getViewer', {}, accessToken);
-      if (!viewer || !viewer._id) {
-        return sendJson(res, 401, { error: 'Convex Auth session could not be verified.' });
-      }
-      const safeEmail = (viewer.email && EMAIL_RE.test(viewer.email))
-        ? viewer.email.trim().toLowerCase()
-        : `${String(fallbackUsername || viewer._id).toLowerCase().replace(/[^a-z0-9._-]/g, '_')}@passkey.quantalflow.local`;
-      const safeName = (viewer.name || fallbackUsername || safeEmail.split('@')[0] || 'QuantalFlow User').trim().slice(0, MAX_NAME);
+      if (!guard(res, `clerk-sync:${ip}`)) return;
 
-      const user = await findOrCreateOAuthUser({
-        email: safeEmail,
-        name: safeName,
-        avatarUrl: viewer.avatarUrl || ''
-      });
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+
+      // Identity comes from the verified token + Clerk's own records. Any email or
+      // name in the request body is ignored in production: trusting it let anyone sign in as anyone.
+      let identity;
+      if (config.isTest && !body.token && body.email) {
+        identity = { email: body.email, name: body.name || body.email.split('@')[0] };
+      } else {
+        const clerkToken = String(body.token || '').trim();
+        if (!clerkToken) {
+          return sendJson(res, 400, { error: 'A Clerk session token is required.' });
+        }
+        try {
+          const claims = await verifyClerkSessionToken(clerkToken);
+          identity = await fetchClerkIdentity(claims.sub);
+        } catch (err) {
+          return sendJson(res, 401, { error: 'Clerk session could not be verified.' });
+        }
+      }
+
+      const email = identity.email;
+      const name = (identity.name || email.split('@')[0] || 'Clerk User').trim().slice(0, MAX_NAME);
+
+      if (!email || !EMAIL_RE.test(email)) {
+        return sendJson(res, 400, { error: 'Valid email is required for Clerk session sync.' });
+      }
+
+      const user = await findOrCreateClerkUser({ email, name });
+      if (identity && identity.clerkUserId) {
+        try { db.prepare('UPDATE users SET clerk_user_id = ? WHERE id = ?').run(identity.clerkUserId, user.id); } catch {}
+      }
       acceptPendingOrgInvitationsForUser(user);
       const orgCtx = getActiveOrgContext(user.id);
       const needsOnboarding = Number(user.onboarding_completed_at) > 0
@@ -814,188 +819,18 @@ export function createApi(limiter) {
         req,
         actor: user,
         actionType: 'Auth',
-        description: `Signed in via Convex Auth 2.0 (${providerLabel})`,
-        target: { name: 'Convex Auth 2.0', link: '/dashboard/', id: String(user.id) }
+        description: 'Signed in via Clerk / Google SSO',
+        target: { name: 'Clerk Auth', link: '/dashboard/', id: String(user.id) }
       });
 
       return sendJson(res, 200, {
         user: { ...publicUser(user), activeOrg: orgCtx.activeOrg, needsOnboarding },
         token,
-        convexAccessToken: accessToken,
-        convexRefreshToken: refreshToken || null,
-        authProvider: 'convex-auth-2.0',
+        provider: 'clerk',
         needsOnboarding
       }, {
         'Set-Cookie': buildSessionCookie(token)
       });
-    },
-
-    /** POST /api/auth/convex-sync */
-    async convexAuthSync(req, res) {
-      let body;
-      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
-      const accessToken = String(body.accessToken || body.token || '').trim();
-      if (!accessToken) return sendJson(res, 400, { error: 'A Convex Auth access token is required.' });
-      try {
-        return await this._establishConvexAuthSession(req, res, {
-          accessToken,
-          refreshToken: body.refreshToken || '',
-          providerLabel: body.provider || 'Convex Auth'
-        });
-      } catch (err) {
-        return sendJson(res, 401, { error: err.message || 'Convex Auth verification failed.' });
-      }
-    },
-
-    /** POST /api/auth/google/start */
-    async googleAuthStart(req, res) {
-      let body = {};
-      try { body = await readJson(req); } catch {}
-      const origin = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host || 'localhost:12000'}`;
-      const redirectTo = String(body.redirectTo || `${origin}/login/?oauth_provider=google`).trim();
-      try {
-        const result = await callConvexAuthFn('mutation', 'auth:startSignInWithGoogle', { redirectTo });
-        return sendJson(res, 200, result);
-      } catch (err) {
-        return sendJson(res, err.status || 500, { error: err.message || 'Google OAuth could not be started.' });
-      }
-    },
-
-    /** POST /api/auth/google/complete */
-    async googleAuthComplete(req, res) {
-      let body;
-      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
-      const state = String(body.state || '').trim();
-      const code = String(body.code || '').trim();
-      if (!state || !code) return sendJson(res, 400, { error: 'OAuth state and code are required.' });
-      try {
-        const result = await callConvexAuthFn('mutation', 'auth:completeSignInWithGoogle', { state, code });
-        if (!result || result.status !== 'complete' || !result.tokens?.accessToken) {
-          return sendJson(res, 401, { error: result?.userError?.error || 'Google sign-in could not be completed.' });
-        }
-        return await this._establishConvexAuthSession(req, res, {
-          accessToken: result.tokens.accessToken,
-          refreshToken: result.tokens.refreshToken,
-          providerLabel: 'Google OAuth'
-        });
-      } catch (err) {
-        return sendJson(res, err.status || 401, { error: err.message || 'Google sign-in failed.' });
-      }
-    },
-
-    /** POST /api/auth/passkey/start */
-    async passkeyAuthStart(req, res) {
-      let body = {};
-      try { body = await readJson(req); } catch {}
-      const username = String(body.username || '').trim();
-      try {
-        const result = username
-          ? await callConvexAuthFn('mutation', 'auth:startSignInWithUsernamePasskey', { username })
-          : await callConvexAuthFn('mutation', 'auth:startAutofillSignInWithUsernamePasskey', {});
-        return sendJson(res, 200, result);
-      } catch (err) {
-        return sendJson(res, err.status || 500, { error: err.message || 'Passkey ceremony could not start.' });
-      }
-    },
-
-    /** POST /api/auth/passkey/finish */
-    async passkeyAuthFinish(req, res) {
-      let body;
-      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
-      const step = String(body.step || 'authenticate').trim();
-      const fnPath = step === 'register'
-        ? 'auth:finishSignUpWithUsernamePasskey'
-        : 'auth:finishSignInWithUsernamePasskey';
-      const args = body.args && typeof body.args === 'object' ? body.args : body;
-      try {
-        const result = await callConvexAuthFn('mutation', fnPath, args);
-        if (!result || result.status !== 'complete' || !result.tokens?.accessToken) {
-          return sendJson(res, 401, { error: result?.userError?.error || 'Passkey verification failed.', result });
-        }
-        return await this._establishConvexAuthSession(req, res, {
-          accessToken: result.tokens.accessToken,
-          refreshToken: result.tokens.refreshToken,
-          providerLabel: 'Passkey',
-          fallbackUsername: body.username || args.username || ''
-        });
-      } catch (err) {
-        return sendJson(res, err.status || 401, { error: err.message || 'Passkey sign-in failed.' });
-      }
-    },
-
-    /** GET /api/auth/passkey/list */
-    async passkeyList(req, res) {
-      const user = await auth(req, res);
-      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
-      const convexToken = String(req.headers['x-convex-auth-token'] || '').trim();
-      if (!convexToken) return sendJson(res, 200, { passkeys: [], requiresConvexAuthToken: true });
-      try {
-        const passkeys = await callConvexAuthFn('query', 'auth:listPasskeys', {}, convexToken);
-        return sendJson(res, 200, { passkeys: Array.isArray(passkeys) ? passkeys : [] });
-      } catch (err) {
-        return sendJson(res, 200, { passkeys: [], error: err.message });
-      }
-    },
-
-    /** POST /api/auth/passkey/add/start */
-    async passkeyAddStart(req, res) {
-      const user = await auth(req, res);
-      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
-      const convexToken = String(req.headers['x-convex-auth-token'] || '').trim();
-      if (!convexToken) return sendJson(res, 400, { error: 'Sign in with Google or Passkey to manage Convex Auth passkeys.' });
-      try {
-        const result = await callConvexAuthFn('mutation', 'auth:startAddPasskey', {}, convexToken);
-        return sendJson(res, 200, result);
-      } catch (err) {
-        return sendJson(res, err.status || 500, { error: err.message });
-      }
-    },
-
-    /** POST /api/auth/passkey/add/verify */
-    async passkeyAddVerify(req, res) {
-      const user = await auth(req, res);
-      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
-      const convexToken = String(req.headers['x-convex-auth-token'] || '').trim();
-      let body;
-      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
-      try {
-        const result = await callConvexAuthFn('mutation', 'auth:verifyAddPasskey', body, convexToken);
-        return sendJson(res, 200, result);
-      } catch (err) {
-        return sendJson(res, err.status || 500, { error: err.message });
-      }
-    },
-
-    /** POST /api/auth/passkey/add/finish */
-    async passkeyAddFinish(req, res) {
-      const user = await auth(req, res);
-      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
-      const convexToken = String(req.headers['x-convex-auth-token'] || '').trim();
-      let body;
-      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
-      try {
-        const result = await callConvexAuthFn('mutation', 'auth:finishAddPasskey', body, convexToken);
-        return sendJson(res, 200, { ok: true, result });
-      } catch (err) {
-        return sendJson(res, err.status || 500, { error: err.message });
-      }
-    },
-
-    /** POST /api/auth/passkey/remove */
-    async passkeyRemove(req, res) {
-      const user = await auth(req, res);
-      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
-      const convexToken = String(req.headers['x-convex-auth-token'] || '').trim();
-      let body;
-      try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
-      try {
-        const fnPath = body.step === 'finish' ? 'auth:finishRemovePasskey' : 'auth:startRemovePasskey';
-        const args = body.args && typeof body.args === 'object' ? body.args : body;
-        const result = await callConvexAuthFn('mutation', fnPath, args, convexToken);
-        return sendJson(res, 200, { ok: true, result });
-      } catch (err) {
-        return sendJson(res, err.status || 500, { error: err.message });
-      }
     },
 
     /** GET /api/convex/status */
@@ -1064,12 +899,19 @@ export function createApi(limiter) {
         return sendJson(res, 200, { board, boards: [board] });
       }
 
-      const boards = listBoards({ query, starredOnly, userId: user.id });
+      const allBoards = listBoards({ query, starredOnly, userId: user.id });
+      const rawLimit = Number(url.searchParams.get('limit') || 0);
+      const rawOffset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0);
+      const limit = rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 0;
+      const boards = limit > 0 ? allBoards.slice(rawOffset, rawOffset + limit) : allBoards;
+      const total = allBoards.length;
+      const hasMore = limit > 0 ? rawOffset + boards.length < total : false;
+      const nextOffset = hasMore ? rawOffset + boards.length : null;
       if (!query) {
-        cacheSet(cacheKey, { boards }, 120).catch(() => {});
-        boards.slice(0, 50).forEach((b) => { indexBoardInRedis(user.id, b).catch(() => {}); });
+        cacheSet(cacheKey, { boards: allBoards }, 120).catch(() => {});
+        allBoards.slice(0, 50).forEach((b) => { indexBoardInRedis(user.id, b).catch(() => {}); });
       }
-      return sendJson(res, 200, { boards });
+      return sendJson(res, 200, { boards, total, hasMore, nextOffset });
     },
 
     /** POST /api/boards */

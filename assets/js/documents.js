@@ -801,29 +801,40 @@
         var f = expBtn.getAttribute('data-dg-export');
 
         if (f === 'pdf') {
-          if (typeof window.html2pdf === 'function') {
-            toast('Generating executive PDF…');
-            var wrap = document.createElement('div');
-            wrap.style.cssText = 'font-family:Inter,Calibri,Arial,sans-serif;color:#111827;padding:24px 28px;line-height:1.6;max-width:720px;';
-            wrap.innerHTML =
-              '<div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2563eb;margin-bottom:6px;">QuantalFlow &bull; ' + esc(d.type) + '</div>' +
-              '<h1 style="font-size:24px;color:#0c1630;margin:0 0 8px;padding-bottom:10px;border-bottom:2px solid #2563eb;">' + esc(d.title) + '</h1>' +
-              '<div style="font-size:11px;color:#525866;margin-bottom:20px;">Audience: ' + esc(d.audience || 'Executive team') + ' &middot; Source: ' + esc(d.source) + ' &middot; Status: ' + esc(d.status) + '</div>' +
-              d.html;
-            window.html2pdf().set({
-              margin: [12, 12, 12, 12],
-              filename: safe + '.pdf',
-              image: { type: 'jpeg', quality: 0.96 },
-              html2canvas: { scale: 2 },
-              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-            }).from(wrap).save().then(function () {
-              toast('Exported ' + safe + '.pdf');
-            }).catch(function () {
+          var runDocPdf = function () {
+            if (typeof window.html2pdf === 'function') {
+              toast('Generating executive PDF…');
+              var wrap = document.createElement('div');
+              wrap.style.cssText = 'font-family:Inter,Calibri,Arial,sans-serif;color:#111827;padding:24px 28px;line-height:1.6;max-width:720px;';
+              wrap.innerHTML =
+                '<div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2563eb;margin-bottom:6px;">QuantalFlow &bull; ' + esc(d.type) + '</div>' +
+                '<h1 style="font-size:24px;color:#0c1630;margin:0 0 8px;padding-bottom:10px;border-bottom:2px solid #2563eb;">' + esc(d.title) + '</h1>' +
+                '<div style="font-size:11px;color:#525866;margin-bottom:20px;">Audience: ' + esc(d.audience || 'Executive team') + ' &middot; Source: ' + esc(d.source) + ' &middot; Status: ' + esc(d.status) + '</div>' +
+                d.html;
+              window.html2pdf().set({
+                margin: [12, 12, 12, 12],
+                filename: safe + '.pdf',
+                image: { type: 'jpeg', quality: 0.96 },
+                html2canvas: { scale: 2 },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+              }).from(wrap).save().then(function () {
+                toast('Exported ' + safe + '.pdf');
+              }).catch(function () {
+                window.print();
+              });
+            } else {
               window.print();
+              toast('Choose Save as PDF in the print dialog');
+            }
+          };
+          if (typeof window.html2pdf !== 'function' && window.QFLazy) {
+            toast('Loading PDF exporter…');
+            window.QFLazy.ensureHtml2Pdf().then(runDocPdf).catch(function () {
+              window.print();
+              toast('Choose Save as PDF in the print dialog');
             });
           } else {
-            window.print();
-            toast('Choose Save as PDF in the print dialog');
+            runDocPdf();
           }
           return;
         }

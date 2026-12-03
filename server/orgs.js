@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { config } from './config.js';
+import { createClerkOrganization, inviteClerkOrganizationMember } from './clerk.js';
 import {
   syncUserToConvex,
   getUserOrgsFromConvex,
@@ -21,7 +22,7 @@ import {
  * Multi-Tenant Enterprise Organisation Engine (`server/orgs.js`)
  *
  * Hierarchy:
- *   User Account -> Multiple Organisations (Convex Auth synced)
+ *   User Account -> Multiple Organisations (Clerk Organizations synced)
  *     -> Departments -> Teams -> Members (6-Role RBAC)
  *     -> Isolated Workspaces, Invitations, Skills/Expert Finder, Analytics,
  *        Billing Plans, and Organisational Memory.
@@ -173,6 +174,7 @@ export function getOrgPermissions(role) {
 db.exec(`
   CREATE TABLE IF NOT EXISTS organizations (
     id            TEXT    PRIMARY KEY,
+    clerk_org_id  TEXT    DEFAULT '',
     name          TEXT    NOT NULL,
     slug          TEXT    NOT NULL UNIQUE,
     logo_url      TEXT    DEFAULT '',
@@ -274,6 +276,7 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_org_memory_org ON org_memory_items(org_i
 try { db.exec("ALTER TABLE boards ADD COLUMN org_id TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE files ADD COLUMN org_id TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE activity_logs ADD COLUMN org_id TEXT DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE users ADD COLUMN clerk_user_id TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE org_memberships ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'"); } catch {}
 try { db.exec("ALTER TABLE org_teams ADD COLUMN needs_json TEXT NOT NULL DEFAULT '[]'"); } catch {}
 
@@ -294,6 +297,7 @@ function hydrateOrg(row, membership = null) {
   const planMeta = BILLING_PLANS[row.plan] || BILLING_PLANS.free;
   return {
     id: row.id,
+    clerkOrgId: row.clerk_org_id || '',
     name: row.name,
     slug: row.slug,
     logoUrl: row.logo_url || '',
@@ -399,14 +403,23 @@ export async function createOrganization({
   const planMeta = BILLING_PLANS[plan] || BILLING_PLANS.free;
   const cleanModules = Array.isArray(modules) && modules.length ? modules.map(String) : ORG_MODULES;
 
+  // Best-effort sync to Clerk Organizations
+  const clerkOrg = await createClerkOrganization({
+    name: cleanName,
+    slug,
+    createdBy: owner.clerk_user_id || undefined,
+    publicMetadata: { orgType, industry, country, quantalflowOrgId: id }
+  });
+
   db.prepare(`
     INSERT INTO organizations (
-      id, name, slug, logo_url, org_type, industry, country, timezone,
+      id, clerk_org_id, name, slug, logo_url, org_type, industry, country, timezone,
       team_size, website, description, modules_json, plan, seat_limit, billing_email,
       settings_json, owner_user_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
+    clerkOrg ? clerkOrg.id : '',
     cleanName,
     slug,
     String(logoUrl || '').slice(0, 500),
@@ -822,6 +835,14 @@ export async function createOrgInvitation({ orgId, inviter, email = '', role = '
       db.prepare("UPDATE org_invitations SET status = 'accepted' WHERE id = ?").run(id);
       syncMemberRowToConvex(inviter.id, orgId, existingUser.id);
     }
+    if (org && org.clerk_org_id) {
+      await inviteClerkOrganizationMember({
+        clerkOrgId: org.clerk_org_id,
+        emailAddress: cleanEmail,
+        inviterUserId: inviter.clerk_user_id || undefined,
+        role: normRole
+      });
+    }
   }
 
   const created = db.prepare('SELECT * FROM org_invitations WHERE id = ?').get(id);
@@ -1184,10 +1205,10 @@ export async function hydrateOrgDirectoryFromConvex(userId) {
 
       db.prepare(`
         INSERT INTO organizations (
-          id, name, slug, logo_url, org_type, industry, country, timezone,
+          id, clerk_org_id, name, slug, logo_url, org_type, industry, country, timezone,
           team_size, website, description, modules_json, plan, seat_limit, billing_email,
           settings_json, owner_user_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = CASE WHEN excluded.updated_at >= organizations.updated_at THEN excluded.name ELSE organizations.name END,
           plan = CASE WHEN excluded.updated_at >= organizations.updated_at THEN excluded.plan ELSE organizations.plan END,
@@ -1196,6 +1217,7 @@ export async function hydrateOrgDirectoryFromConvex(userId) {
           updated_at = MAX(organizations.updated_at, excluded.updated_at)
       `).run(
         ro.orgId,
+        ro.clerkOrgId || '',
         ro.name || 'Workspace',
         safeSlug,
         ro.logoUrl || '',

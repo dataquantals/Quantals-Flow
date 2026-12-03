@@ -64,6 +64,7 @@
   var SHARED_SCRIPT_PATTERNS = [
     /workspace-nav\.js/i,
     /workspace-router\.js/i,
+    /lazy-loader\.js/i,
     /qf-dialog\.js/i,
     /save-state\.js/i,
     /optimistic-ui\.js/i,
@@ -91,6 +92,9 @@
 
   var MAX_CACHE_ENTRIES = 12;
   var htmlCache = new Map();
+  var inflightHtml = new Map();
+  var activeNavController = null;
+  var prefetchTimer = null;
   var loadedStyles = new Set();
   var changeListeners = new Set();
   var navInFlight = 0;
@@ -195,13 +199,19 @@
   }
 
   function loadScriptTag(src) {
-    return new Promise(function (resolve) {
+    if (window.QFLazy && typeof window.QFLazy.loadScript === 'function') {
+      return window.QFLazy.loadScript(src, { retries: 1, timeoutMs: 15000 });
+    }
+    return new Promise(function (resolve, reject) {
       var s = document.createElement('script');
       s.src = src;
       s.async = false;
       s.setAttribute('data-ws-dynamic-script', 'true');
       s.onload = resolve;
-      s.onerror = resolve;
+      s.onerror = function () {
+        s.remove();
+        reject(new Error('Failed to load script: ' + src));
+      };
       document.body.appendChild(s);
     });
   }
@@ -271,37 +281,50 @@
     }
   }
 
-  async function fetchRouteHtml(path) {
+  async function fetchRouteHtml(path, signal) {
     if (htmlCache.has(path)) return htmlCache.get(path);
-    var res = await fetch(path, {
+    if (!signal && inflightHtml.has(path)) return inflightHtml.get(path);
+
+    var fetchOpts = {
       credentials: 'same-origin',
       headers: { 'X-QuantalFlow-Router': '1' }
+    };
+    if (signal) fetchOpts.signal = signal;
+
+    var p = fetch(path, fetchOpts).then(async function (res) {
+      if (res.status === 401 || (res.redirected && res.url && res.url.indexOf('/login/') !== -1)) {
+        if (window.QFLazy) window.QFLazy.clearCache();
+        window.location.replace('/login/?next=' + encodeURIComponent(path));
+        return null;
+      }
+      if (res.status === 404) {
+        window.location.assign(path);
+        return null;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var text = await res.text();
+      if (htmlCache.size >= MAX_CACHE_ENTRIES) {
+        var oldest = htmlCache.keys().next().value;
+        if (oldest) htmlCache.delete(oldest);
+      }
+      htmlCache.set(path, text);
+      return text;
+    }).finally(function () {
+      inflightHtml.delete(path);
     });
-    if (res.status === 401 || (res.redirected && res.url && res.url.indexOf('/login/') !== -1)) {
-      window.location.replace('/login/?next=' + encodeURIComponent(path));
-      return null;
-    }
-    if (res.status === 404) {
-      window.location.assign(path);
-      return null;
-    }
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    var text = await res.text();
-    if (htmlCache.size >= MAX_CACHE_ENTRIES) {
-      var oldest = htmlCache.keys().next().value;
-      if (oldest) htmlCache.delete(oldest);
-    }
-    htmlCache.set(path, text);
-    return text;
+
+    if (!signal) inflightHtml.set(path, p);
+    return p;
   }
 
   function prefetch(url) {
+    if (window.QFLazy && !window.QFLazy.canPreload()) return;
     try {
       if (navigator.connection && navigator.connection.saveData) return;
     } catch (e) {}
     var route = resolveRoute(url);
     var targetPath = route && (route.resolvedPath || route.path);
-    if (!targetPath || htmlCache.has(targetPath)) return;
+    if (!targetPath || htmlCache.has(targetPath) || inflightHtml.has(targetPath)) return;
     fetchRouteHtml(targetPath).catch(function () {});
   }
 
@@ -357,11 +380,30 @@
       return true;
     }
 
+    if (activeNavController) {
+      try { activeNavController.abort(); } catch (e) {}
+      activeNavController = null;
+    }
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeNavController = controller;
+
     currentMain.setAttribute('aria-busy', 'true');
     currentMain.style.opacity = '0.6';
+    var skelTimer = null;
+    var skelShown = false;
+    var prevHtml = currentMain.innerHTML;
+    if (!htmlCache.has(match.path) && window.QFLazy) {
+      skelTimer = window.setTimeout(function () {
+        if (token !== navInFlight) return;
+        skelShown = true;
+        currentMain.style.opacity = '1';
+        currentMain.innerHTML = window.QFLazy.createRouteSkeleton();
+      }, 140);
+    }
 
     try {
-      var html = await fetchRouteHtml(match.path);
+      var html = await fetchRouteHtml(match.path, controller ? controller.signal : undefined);
+      if (skelTimer) window.clearTimeout(skelTimer);
       if (!html || token !== navInFlight) return true;
 
       var doc = new DOMParser().parseFromString(html, 'text/html');
@@ -389,9 +431,23 @@
       notifyRouteChange(match);
       return true;
     } catch (err) {
-      console.warn('[WorkspaceRouter] Falling back to full navigation:', err.message);
+      if (skelTimer) window.clearTimeout(skelTimer);
+      if (err && err.name === 'AbortError') return true;
+      console.warn('[WorkspaceRouter] Navigation error:', err && err.message);
+      var mountedMain = document.querySelector('main.dash');
+      if (mountedMain && window.QFLazy && /Failed to load|Timed out|HTTP/i.test(String(err && err.message || ''))) {
+        if (skelShown) mountedMain.innerHTML = prevHtml;
+        mountedMain.style.opacity = '1';
+        mountedMain.removeAttribute('aria-busy');
+        window.QFLazy.showRetryBanner(mountedMain, 'This page failed to load. Check your connection and retry.', function () {
+          navigate(targetUrl, opts);
+        });
+        return true;
+      }
       window.location.assign(targetFull);
       return true;
+    } finally {
+      if (activeNavController === controller) activeNavController = null;
     }
   }
 
@@ -449,12 +505,16 @@
       navigate(href, { push: true });
     });
 
-    // Warm the cache on hover/focus so route transitions feel instantaneous
+    // Warm the cache on debounced hover intent so route transitions feel instantaneous
     document.addEventListener('pointerenter', function (e) {
       var link = e.target && e.target.closest ? e.target.closest('.dash-sidebar a[href], a[data-ws-route]') : null;
       if (!link) return;
       var href = link.getAttribute('href');
-      if (href && href.startsWith('/')) prefetch(href);
+      if (!href || !href.startsWith('/')) return;
+      if (prefetchTimer) window.clearTimeout(prefetchTimer);
+      prefetchTimer = window.setTimeout(function () {
+        prefetch(href);
+      }, 90);
     }, true);
 
     // Support browser Back / Forward buttons

@@ -16,20 +16,21 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&family=Fragment+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=e7f5efe2" />
-  <link rel="stylesheet" href="/assets/css/pages.css?v=0a607841" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=7764b56e" />
+  <link rel="stylesheet" href="/assets/css/pages.css?v=3a434a70" />
+  <link rel="stylesheet" href="/assets/css/org-switcher.css?v=4006aa62" />
+  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=087af7d7" />
   <link rel="stylesheet" href="/assets/css/folder.css?v=84a0fa3c" />
   <link rel="stylesheet" href="/assets/css/project-planning.css?v=18e59eab" />
   <link rel="stylesheet" href="/assets/css/project-os.css?v=d070eb29" />
   <link rel="stylesheet" href="/assets/css/whiteboard-suite.css?v=6094c47e" />
-  <link rel="stylesheet" href="/assets/css/org-switcher.css?v=4006aa62" />
-  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=087af7d7" />
   <link rel="icon" href="/assets/img/favicon.ico?v=53abecbc" sizes="16x16 32x32 48x48" />
   <link rel="icon" type="image/png" href="/assets/img/favicon-192.png?v=c3219264" sizes="192x192" />
   <link rel="icon" type="image/png" href="/assets/img/favicon.png?v=446cf5ea" sizes="512x512" />
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png?v=17cdea16" />
   <script src="/assets/js/save-state.js?v=eaa76b2a"></script>
   <script src="/assets/js/optimistic-ui.js?v=6ed26112"></script>
+  <script src="/assets/js/lazy-loader.js?v=592567eb"></script>
   <script src="/assets/js/qf-dialog.js?v=d8c68d83"></script>
   <script src="/assets/js/org-switcher.js?v=d382b83a" defer></script>
   <script src="/assets/js/mobile-ux.js?v=91b8c7c0" defer></script>
@@ -630,17 +631,32 @@
 
   <!-- Add Workspace & Templates Modal -->
   <div class="quantalflow-modal-backdrop" id="modal-add-workspace" hidden style="display: none;">
-    <div class="quantalflow-modal" role="dialog" aria-modal="true" aria-labelledby="modal-add-ws-heading" style="max-width: 640px;">
+    <div class="quantalflow-modal" role="dialog" aria-modal="true" aria-labelledby="modal-add-ws-heading" style="max-width: 720px; max-height: min(90dvh, 840px); display: flex; flex-direction: column;">
       <button class="quantalflow-modal__close" id="modal-add-ws-close" type="button" aria-label="Close modal">&times;</button>
       <h3 id="modal-add-ws-heading">Add Workspace &amp; Templates</h3>
-      <p>Add or switch to a workspace module in this project, or insert a starter template:</p>
-      <div class="template-modal-grid" id="add-workspace-grid"></div>
-      <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line-soft); padding-top:14px;">
+      <p>Select a workspace module below, then choose a starter template to apply:</p>
+      <div class="qf-ws-modal__scroll">
+        <div class="template-modal-grid" id="add-workspace-grid" style="margin-bottom: 10px;"></div>
+        <div class="qf-ws-templates" id="add-workspace-templates">
+          <div class="qf-ws-templates__head">
+            <span class="qf-ws-templates__title-wrap">
+              <h4 class="qf-ws-templates__title" id="add-workspace-templates-title">Starter Templates</h4>
+              <span class="qf-ws-templates__count" id="add-workspace-templates-count"></span>
+            </span>
+            <span class="qf-ws-templates__hint">Click a template to choose, or double-click to apply</span>
+          </div>
+          <div class="qf-ws-templates__grid" id="add-workspace-templates-grid" role="radiogroup" aria-label="Starter templates"></div>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; border-top:1px solid var(--line-soft); padding-top:14px; margin-top:4px;">
         <button class="btn btn--ghost" id="btn-templates" type="button" style="display:inline-flex; align-items:center; gap:7px;">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>
           <span>Browse All Canvas Templates&hellip;</span>
         </button>
-        <button class="btn btn--ghost" id="modal-add-ws-cancel" type="button">Close</button>
+        <div class="qf-ws-modal__foot-actions">
+          <button class="btn btn--ghost" id="modal-add-ws-cancel" type="button">Close</button>
+          <button class="qf-ws-modal__primary-btn" id="modal-add-ws-apply" type="button">Open Workspace</button>
+        </div>
       </div>
     </div>
   </div>
@@ -874,13 +890,12 @@
     </div>
   </div>
 
-<script src="/assets/js/mindmap-templates-catalog.js?v=cce63ce5"></script>
-  <script src="/assets/js/template-blueprints.js?v=e3d5b4fa"></script>
-  <script src="/assets/js/workspace-frameworks.js?v=a1d32a95"></script>
-  <script src="/assets/js/wbs-tree-diagram.js?v=0897d8af"></script>
-  <script src="/assets/js/whiteboard-suite.js?v=1aac6f36"></script>
-  <script src="/assets/js/app.js?v=c8b17378"></script>
-  <script src="/assets/js/project-os-views.js?v=af9c274e"></script>
-  <script src="/assets/js/project-planning.js?v=0aaa4975"></script>
+<script src="/assets/js/template-blueprints.js?v=e3d5b4fa" defer></script>
+  <script src="/assets/js/workspace-frameworks.js?v=a1d32a95" defer></script>
+  <script src="/assets/js/wbs-tree-diagram.js?v=0897d8af" defer></script>
+  <script src="/assets/js/whiteboard-suite.js?v=1aac6f36" defer></script>
+  <script src="/assets/js/app.js?v=799b1cfa" defer></script>
+  <script src="/assets/js/project-os-views.js?v=af9c274e" defer></script>
+  <script src="/assets/js/project-planning.js?v=0aaa4975" defer></script>
 </body>
 </html>

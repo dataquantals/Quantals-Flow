@@ -832,10 +832,18 @@
     pdf.save(filename);
   }
 
-  function generateAndDownloadPdf(rawFilename) {
+  async function generateAndDownloadPdf(rawFilename) {
     var filename = (rawFilename || '').trim() || getDefaultFilename();
     if (!/\.pdf$/i.test(filename)) filename += '.pdf';
 
+    setStatus('saving', 'Loading PDF exporter\u2026');
+    if (typeof html2pdf === 'undefined' && window.QFLazy) {
+      try {
+        await window.QFLazy.ensureHtml2Pdf();
+      } catch (e) {
+        setStatus('error', 'Could not load PDF exporter. Using print dialog.');
+      }
+    }
     setStatus('saving', 'Preparing ' + filename + '\u2026');
 
     if (typeof html2pdf !== 'undefined') {

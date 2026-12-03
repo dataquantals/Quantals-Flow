@@ -51,16 +51,14 @@
       <video
         id="hero-bg-video"
         class="hero__bg"
-        autoplay
         muted
         loop
         playsinline
-        preload="auto"
+        preload="none"
         poster="/assets/img/hero-header.jpg?v=11ac6166"
+        data-lazy-src="/assets/video/hero-bg.mp4?v=1ce665bd"
         aria-hidden="true"
-      >
-        <source src="/assets/video/hero-bg.mp4?v=1ce665bd" type="video/mp4" />
-      </video>
+      ></video>
       <div class="hero__scrim" aria-hidden="true"></div>
       <div class="qf-wrap hero__center">
         <div class="hero__copy hero__copy--centered">
@@ -102,7 +100,7 @@
           </p>
         </div>
 
-        <div class="qf-shot qf-shot--wide"><img class="qf-shot__media" src="/assets/img/hero-board.gif?v=3c79b7d8" alt="Animated QuantalFlow board showing Brainstorming sticky notes, Product Launch Workflow flowchart, and Sprint Tasks Kanban board with live collaborator cursors" loading="lazy" /></div>
+        <div class="qf-shot qf-shot--wide"><img class="qf-shot__media" src="/assets/img/hero-board.gif?v=3c79b7d8" alt="Animated QuantalFlow board showing Brainstorming sticky notes, Product Launch Workflow flowchart, and Sprint Tasks Kanban board with live collaborator cursors" loading="lazy" decoding="async" /></div>
 
         <div class="annotations">
           <div class="annotation">
@@ -381,7 +379,7 @@
                 <span class="mcp-partner">Cursor</span>
               </div>
             </div>
-            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/mcp-demo.gif?v=c6726105" alt="Animated view of Claude or Cursor connected to QuantalFlow over MCP updating a board directly" loading="lazy" /></div>
+            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/mcp-demo.gif?v=c6726105" alt="Animated view of Claude or Cursor connected to QuantalFlow over MCP updating a board directly" loading="lazy" decoding="async" /></div>
           </article>
         </div>
       </div>
@@ -455,7 +453,7 @@
               <h3 class="step-item__title">Paste Claude output</h3>
               <p class="step-item__text">Start with a case outline, clinical triage checklist, or curriculum breakdown drafted in Claude or ChatGPT and paste it into QuantalFlow.</p>
             </div>
-            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-1.gif?v=411b47cf" alt="Step 1 animation: pasting structured text from Claude into QuantalFlow and clicking Generate Board" loading="lazy" /></div>
+            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-1.gif?v=411b47cf" alt="Step 1 animation: pasting structured text from Claude into QuantalFlow and clicking Generate Board" loading="lazy" decoding="async" /></div>
           </li>
 
           <li class="step-item">
@@ -464,7 +462,7 @@
               <h3 class="step-item__title">Generate the board</h3>
               <p class="step-item__text">QuantalFlow lays out the sections, decision points, and follow-up items on the canvas so you can inspect and correct the structure before class.</p>
             </div>
-            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-2.gif?v=b997f157" alt="Step 2 animation: QuantalFlow generating an editable three-column board layout" loading="lazy" /></div>
+            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-2.gif?v=b997f157" alt="Step 2 animation: QuantalFlow generating an editable three-column board layout" loading="lazy" decoding="async" /></div>
           </li>
 
           <li class="step-item">
@@ -473,7 +471,7 @@
               <h3 class="step-item__title">Invite your class</h3>
               <p class="step-item__text">Send the board link to students in a University of Zambia nursing or public health tutorial, or to NGO field staff joining from another district.</p>
             </div>
-            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-3.gif?v=2f1e3bdb" alt="Step 3 animation: copying the board share link to invite a class or team" loading="lazy" /></div>
+            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-3.gif?v=2f1e3bdb" alt="Step 3 animation: copying the board share link to invite a class or team" loading="lazy" decoding="async" /></div>
           </li>
 
           <li class="step-item">
@@ -482,7 +480,7 @@
               <h3 class="step-item__title">Edit together</h3>
               <p class="step-item__text">Groups add local clinic examples, move cards across stages, and refine the pathway while everyone watches the same board update.</p>
             </div>
-            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-4.gif?v=db78dd1d" alt="Step 4 animation: students and lecturer editing nodes together on the shared QuantalFlow board" loading="lazy" /></div>
+            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-4.gif?v=db78dd1d" alt="Step 4 animation: students and lecturer editing nodes together on the shared QuantalFlow board" loading="lazy" decoding="async" /></div>
           </li>
 
           <li class="step-item">
@@ -491,7 +489,7 @@
               <h3 class="step-item__title">Export the final record</h3>
               <p class="step-item__text">Save the finished board for revision notes, department handover, or hospital programme reporting. [REPLACE: verify exact export options]</p>
             </div>
-            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-5.gif?v=206af7e6" alt="Step 5 animation: selecting an export format and downloading the completed QuantalFlow board" loading="lazy" /></div>
+            <div class="qf-shot"><img class="qf-shot__media" src="/assets/img/workflow-step-5.gif?v=206af7e6" alt="Step 5 animation: selecting an export format and downloading the completed QuantalFlow board" loading="lazy" decoding="async" /></div>
           </li>
         </ol>
       </div>
@@ -675,6 +673,31 @@
           });
         });
       });
+
+      // Lazy-load the decorative hero video only after paint & on capable networks
+      var heroVid = document.getElementById('hero-bg-video');
+      if (heroVid && heroVid.dataset && heroVid.dataset.lazySrc) {
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var slowNet = conn && (conn.saveData || /^(slow-2g|2g)$/i.test(String(conn.effectiveType || '')));
+        if (!reduceMotion && !slowNet) {
+          var loadHeroVid = function () {
+            if (heroVid.querySelector('source')) return;
+            var srcEl = document.createElement('source');
+            srcEl.src = heroVid.dataset.lazySrc;
+            srcEl.type = 'video/mp4';
+            heroVid.appendChild(srcEl);
+            heroVid.load();
+            var p = heroVid.play();
+            if (p && typeof p.catch === 'function') p.catch(function () {});
+          };
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(loadHeroVid, { timeout: 2200 });
+          } else {
+            window.setTimeout(loadHeroVid, 1200);
+          }
+        }
+      }
 
       fetch('/api/auth/me', { credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.json() : null; })

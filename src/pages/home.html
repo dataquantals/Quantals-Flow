@@ -57,16 +57,14 @@ layout: raw
       <video
         id="hero-bg-video"
         class="hero__bg"
-        autoplay
         muted
         loop
         playsinline
-        preload="auto"
+        preload="none"
         poster="/assets/img/hero-header.jpg"
+        data-lazy-src="/assets/video/hero-bg.mp4"
         aria-hidden="true"
-      >
-        <source src="/assets/video/hero-bg.mp4" type="video/mp4" />
-      </video>
+      ></video>
       <div class="hero__scrim" aria-hidden="true"></div>
       <div class="qf-wrap hero__center">
         <div class="hero__copy hero__copy--centered">
@@ -681,6 +679,31 @@ layout: raw
           });
         });
       });
+
+      // Lazy-load the decorative hero video only after paint & on capable networks
+      var heroVid = document.getElementById('hero-bg-video');
+      if (heroVid && heroVid.dataset && heroVid.dataset.lazySrc) {
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var slowNet = conn && (conn.saveData || /^(slow-2g|2g)$/i.test(String(conn.effectiveType || '')));
+        if (!reduceMotion && !slowNet) {
+          var loadHeroVid = function () {
+            if (heroVid.querySelector('source')) return;
+            var srcEl = document.createElement('source');
+            srcEl.src = heroVid.dataset.lazySrc;
+            srcEl.type = 'video/mp4';
+            heroVid.appendChild(srcEl);
+            heroVid.load();
+            var p = heroVid.play();
+            if (p && typeof p.catch === 'function') p.catch(function () {});
+          };
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(loadHeroVid, { timeout: 2200 });
+          } else {
+            window.setTimeout(loadHeroVid, 1200);
+          }
+        }
+      }
 
       fetch('/api/auth/me', { credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.json() : null; })

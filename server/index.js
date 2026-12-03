@@ -145,16 +145,7 @@ export async function handleApi(req, res) {
   if (pathname === '/api/profile/avatar-upload-url' && req.method === 'POST') return api.avatarUploadUrl(req, res);
   if (pathname === '/api/auth/change-password' && req.method === 'POST') return api.changePassword(req, res);
   if (pathname === '/api/auth/config' && req.method === 'GET') return api.authConfig(req, res);
-  if (pathname === '/api/auth/convex-sync' && req.method === 'POST') return api.convexAuthSync(req, res);
-  if (pathname === '/api/auth/google/start' && req.method === 'POST') return api.googleAuthStart(req, res);
-  if (pathname === '/api/auth/google/complete' && req.method === 'POST') return api.googleAuthComplete(req, res);
-  if (pathname === '/api/auth/passkey/start' && req.method === 'POST') return api.passkeyAuthStart(req, res);
-  if (pathname === '/api/auth/passkey/finish' && req.method === 'POST') return api.passkeyAuthFinish(req, res);
-  if (pathname === '/api/auth/passkey/list' && req.method === 'GET') return api.passkeyList(req, res);
-  if (pathname === '/api/auth/passkey/add/start' && req.method === 'POST') return api.passkeyAddStart(req, res);
-  if (pathname === '/api/auth/passkey/add/verify' && req.method === 'POST') return api.passkeyAddVerify(req, res);
-  if (pathname === '/api/auth/passkey/add/finish' && req.method === 'POST') return api.passkeyAddFinish(req, res);
-  if (pathname === '/api/auth/passkey/remove' && req.method === 'POST') return api.passkeyRemove(req, res);
+  if (pathname === '/api/auth/clerk-sync' && req.method === 'POST') return api.clerkSync(req, res);
   if (pathname === '/api/convex/status' && req.method === 'GET') return api.convexStatus(req, res);
   if (pathname === '/api/ai/generate' && req.method === 'POST') return api.generateAi(req, res);
   if (pathname === '/api/ai/status' && req.method === 'GET') return api.aiStatusApi(req, res);
@@ -442,7 +433,8 @@ const server = http.createServer(async (req, res) => {
       path.join(config.root, 'server'),
       path.join(config.root, 'src'),
       path.join(config.root, 'shared'),
-      path.join(config.root, 'convex')
+      path.join(config.root, 'convex'),
+      path.join(config.root, '.clerk')
     ].filter(Boolean);
     if (blocked.some((dir) => target === dir || target.startsWith(dir + path.sep))) {
       return sendJson(res, 404, { error: 'Not found.' });

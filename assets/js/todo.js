@@ -90,10 +90,13 @@
     tasks: [],
     lists: DEFAULT_LISTS.slice(),
     sound: true,
+    blocks: [],
+    dump: [],
     pomo: { mode: 'focus', running: false, endAt: 0, left: 25 * 60000, n: 0, task: '', cfg: Object.assign({}, PM_DEF) }
   };
   var P = S.pomo;
-  var ui = { tab: 'list', q: '', prio: '', list: '', showDone: false, month: ymd(new Date()).slice(0, 7), sel: todayS(), loading: true };
+  var TB_S = 6, TB_E = 22;
+  var ui = { tab: 'list', q: '', prio: '', list: '', showDone: false, month: ymd(new Date()).slice(0, 7), sel: todayS(), tb: todayS(), tbSide: 'dump', _tbTop: null, loading: true };
 
   var inFlightMutations = 0;
   var lastServerUpdatedAt = 0;
@@ -156,6 +159,8 @@
     var remotePomo = (data.pomo && typeof data.pomo === 'object') ? data.pomo : {};
     S.pomo = Object.assign({ mode: 'focus', running: false, endAt: 0, left: 0, n: 0, task: '' }, remotePomo);
     S.pomo.cfg = Object.assign({}, PM_DEF, remotePomo.cfg || {});
+    S.blocks = Array.isArray(remotePomo.blocks) ? remotePomo.blocks : [];
+    S.dump = Array.isArray(remotePomo.dump) ? remotePomo.dump : [];
     P = S.pomo;
     if (!P.left) P.left = pmLen(P.mode);
     if (P.running && P.endAt < Date.now() - 90000) pmFinish({ quiet: true });
@@ -211,6 +216,8 @@
   }
 
   function persistSettings() {
+    P.blocks = S.blocks;
+    P.dump = S.dump;
     var payload = { lists: S.lists, sound: S.sound, pomo: P };
     return runMutation(function () {
       return apiReq('/api/todos/settings', { method: 'PUT', body: JSON.stringify(payload) });
@@ -608,15 +615,16 @@
     }
     var tabs = $('#todo-tabs');
     if (tabs) {
-      tabs.innerHTML = [['list', 'List'], ['cal', 'Calendar'], ['pomo', 'Pomodoro']].map(function (t) {
+      tabs.innerHTML = [['list', 'List'], ['cal', 'Calendar'], ['tb', 'Timebox'], ['pomo', 'Pomodoro']].map(function (t) {
         return '<button type="button" role="tab" aria-selected="' + (ui.tab === t[0]) + '" class="' + (ui.tab === t[0] ? 'on' : '') + '" data-act="tab" data-t="' + t[0] + '">' + t[1] + '</button>';
       }).join('');
     }
     var view = $('#todo-view');
     if (view) {
-      view.innerHTML = ui.loading ? vSkeleton() : (ui.tab === 'list' ? vList() : ui.tab === 'pomo' ? vPomo() : vCal());
+      view.innerHTML = ui.loading ? vSkeleton() : (ui.tab === 'list' ? vList() : ui.tab === 'pomo' ? vPomo() : ui.tab === 'tb' ? vTb() : vCal());
     }
     updatePomo();
+    tbAfter();
     var btnSound = $('#todo-btn-sound');
     if (btnSound) btnSound.textContent = S.sound ? 'Sound on' : 'Sound off';
     var np = ('Notification' in window) ? Notification.permission : 'unsupported';
@@ -745,6 +753,160 @@
       '<div class="todo-fld"><label for="pm-r">Repeat the alarm</label><select id="pm-r" name="repeat">' + [1, 2, 3, 5].map(function (n) { return '<option value="' + n + '" ' + (+c.repeat === n ? 'selected' : '') + '>' + n + ' time' + (n > 1 ? 's' : '') + '</option>'; }).join('') + '</select><small>The alarm is silent when Sound is off in the page header.</small></div>' +
       '</form></div>' +
       '<footer><button type="button" class="todo-btn primary" data-act="pm-save">Save settings</button><button type="button" class="todo-btn" data-act="close">Cancel</button></footer>');
+  }
+
+  /* ---------- timebox ---------- */
+  var tbT = function (m) { return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+  var tbM = function (v) { var p = String(v || '0:0').split(':'); return (+p[0] || 0) * 60 + (+p[1] || 0); };
+  var tbD = function (m) { return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : ''); };
+  var tbSnap = function (m) { return Math.min(TB_E * 60 - 15, Math.max(TB_S * 60, Math.round(m / 15) * 15)); };
+  var tbNext = function () {
+    if (ui.tb !== todayS()) return 9 * 60;
+    var n = new Date();
+    return tbSnap(Math.ceil((n.getHours() * 60 + n.getMinutes()) / 15) * 15);
+  };
+  var tbEst = function (k) { return k && k.est ? Math.min(480, k.est * 25) : 30; };
+  var tbColVar = function (c) {
+    if (c === '--blue' || c === '--td-blue') return '--td-blue';
+    if (c === '--green' || c === '--td-green') return '--td-green';
+    if (c === '--navy' || c === '--td-navy') return '--td-navy';
+    return '--td-blue';
+  };
+  function dumpToTask(id) {
+    var d = S.dump.find(function (x) { return x.id === id; });
+    if (!d) return null;
+    var t = {
+      id: uid(), title: d.text, notes: '', due: '', time: '', prio: 'med',
+      list: ui.list || S.lists[0], repeat: '', remind: [], custom: '',
+      alert: 'ring', sound: 'bell', done: false, doneAt: 0, doneCount: 0,
+      snooze: 0, fired: {}, est: 0, pomos: 0
+    };
+    S.dump = S.dump.filter(function (x) { return x !== d; });
+    persistCreate(t);
+    return t;
+  }
+  function tbLanes(bs) {
+    bs = bs.slice().sort(function (a, b) { return a.start - b.start || b.dur - a.dur; });
+    var out = [], laneEnd = [], grp = [], end = 0;
+    var flush = function () {
+      var n = Math.max.apply(null, [1].concat(grp.map(function (x) { return x.lane + 1; })));
+      grp.forEach(function (x) { x.n = n; });
+      Array.prototype.push.apply(out, grp);
+      grp = [];
+      laneEnd.length = 0;
+    };
+    bs.forEach(function (b) {
+      var s = b.start, e = b.start + b.dur;
+      if (grp.length && s >= end) flush();
+      var l = laneEnd.findIndex(function (x) { return x <= s; });
+      if (l < 0) l = laneEnd.length;
+      laneEnd[l] = e;
+      end = grp.length ? Math.max(end, e) : e;
+      grp.push({ b: b, lane: l, n: 1 });
+    });
+    flush();
+    return out;
+  }
+  function vTb() {
+    if (!ui.tb) ui.tb = todayS();
+    var day = ui.tb;
+    var bs = S.blocks.filter(function (b) { return b.date === day; });
+    var d = pd(day), isT = day === todayS();
+    var label = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    var tot = bs.reduce(function (a, b) { return a + b.dur; }, 0);
+    var dn = bs.filter(function (b) { return b.done; }).length;
+    var open = S.tasks.filter(function (t) { return !t.done; }).sort(function (a, b) {
+      return ((b.due === day ? 1 : 0) - (a.due === day ? 1 : 0)) || cmp(a, b);
+    });
+    var nm = new Date(), nowM = nm.getHours() * 60 + nm.getMinutes();
+    var hours = Array.from({ length: TB_E - TB_S }, function (_, i) {
+      return '<div class="tb-hl" style="top:' + (i * 60) + 'px"><span>' + tbT((TB_S + i) * 60) + '</span></div>';
+    }).join('');
+    var slots = Array.from({ length: (TB_E - TB_S) * 2 }, function (_, i) {
+      var m = TB_S * 60 + i * 30;
+      return '<button type="button" class="tb-slot ' + (i % 2 ? 'h' : '') + '" tabindex="-1" data-act="tb-new" data-min="' + m + '" style="top:' + (i * 30) + 'px" aria-label="Add a block at ' + tbT(m) + '"></button>';
+    }).join('');
+    var blocks = tbLanes(bs).map(function (item) {
+      var b = item.b, lane = item.lane, n = item.n;
+      var k = b.task ? task(b.task) : null;
+      return '<div class="tb-b ' + (b.done ? 'done' : '') + ' ' + (b.dur <= 30 ? 'sm' : '') + '" draggable="true" data-bid="' + b.id + '" style="top:' + (b.start - TB_S * 60) + 'px;height:' + b.dur + 'px;left:' + ((lane / n) * 100) + '%;width:calc(' + (100 / n) + '% - 4px);--c:var(' + tbColVar(b.color) + ')">' +
+        '<input type="checkbox" data-bdone="' + b.id + '" ' + (b.done ? 'checked' : '') + ' aria-label="Mark ' + esc(b.title) + ' as done">' +
+        '<button type="button" class="tb-bt" data-act="tb-edit" data-id="' + b.id + '"><b>' + esc(b.title) + '</b><small>' + tbT(b.start) + '\u2013' + tbT(b.start + b.dur) + '</small></button>' +
+        (k && !k.done && b.dur >= 45 ? '<button type="button" class="tb-fo" data-act="tb-focus" data-id="' + b.id + '">Focus</button>' : '') +
+        '</div>';
+    }).join('');
+
+    var dumpHtml = '<p>Empty your head first. One thought per line, sort it out after.</p>' +
+      '<textarea id="todo-bd" class="bd-in" placeholder="Call the bank&#10;Draft the proposal&#10;Book the dentist" aria-label="Brain dump"></textarea>' +
+      '<button type="button" class="todo-btn primary" data-act="bd-add">Add to dump</button>' +
+      '<div class="bd-bar"><span>' + S.dump.length + ' item' + (S.dump.length === 1 ? '' : 's') + '</span>' +
+      (S.dump.length ? '<button type="button" class="todo-btn sm" data-act="bd-all">Turn all into tasks</button>' : '') + '</div>' +
+      '<div class="tb-list">' + (S.dump.length ? S.dump.map(function (it) {
+        return '<div class="tb-task dump" draggable="true" data-did="' + it.id + '">' +
+          '<div class="t"><b>' + esc(it.text) + '</b></div>' +
+          '<button type="button" class="todo-btn sm" data-act="bd-task" data-id="' + it.id + '">Make task</button>' +
+          '<button type="button" class="todo-btn sm" data-act="bd-sched" data-id="' + it.id + '">Schedule</button>' +
+          '<button type="button" class="todo-btn sm" data-act="bd-del" data-id="' + it.id + '" aria-label="Delete this item">&times;</button></div>';
+      }).join('') : '<div class="todo-empty">Nothing here yet.</div>') + '</div>';
+
+    var tasksHtml = '<p>Drag a task onto the day, or press Schedule.</p><div class="tb-list">' +
+      (open.length ? open.map(function (t) {
+        var c = bs.filter(function (b) { return b.task === t.id; }).reduce(function (a, b) { return a + b.dur; }, 0);
+        return '<div class="tb-task ' + (c ? 'on' : '') + '" draggable="true" data-tid="' + t.id + '">' +
+          '<div class="t"><b>' + esc(t.title) + '</b><small>' + (t.due ? esc(fmtDue(t)) : 'No due date') +
+          (t.est ? ' \u00b7 ' + t.est + ' pomodoro' + (t.est > 1 ? 's' : '') : '') +
+          (c ? ' \u00b7 ' + tbD(c) + ' planned' : '') + '</small></div>' +
+          '<button type="button" class="todo-btn sm" data-act="tb-add" data-id="' + t.id + '" aria-label="Schedule ' + esc(t.title) + '">Schedule</button></div>';
+      }).join('') : '<div class="todo-empty">No open tasks.</div>') + '</div>';
+
+    var side = '<section class="tb-side" aria-label="Brain dump and tasks">' +
+      '<div class="pm-seg" role="tablist" aria-label="Sidebar">' +
+      '<button type="button" role="tab" aria-selected="' + (ui.tbSide === 'dump') + '" class="' + (ui.tbSide === 'dump' ? 'on' : '') + '" data-act="tb-side" data-s="dump">Brain dump' + (S.dump.length ? ' (' + S.dump.length + ')' : '') + '</button>' +
+      '<button type="button" role="tab" aria-selected="' + (ui.tbSide !== 'dump') + '" class="' + (ui.tbSide !== 'dump' ? 'on' : '') + '" data-act="tb-side" data-s="tasks">Open tasks</button>' +
+      '</div>' + (ui.tbSide === 'dump' ? dumpHtml : tasksHtml) + '</section>';
+
+    return '<div class="tb">' + side +
+      '<section class="tb-main" aria-label="Day plan">' +
+      '<div class="tb-head"><div class="tb-nav">' +
+      '<button type="button" class="todo-btn sm" data-act="tb-prev" aria-label="Previous day">&lsaquo;</button>' +
+      '<button type="button" class="todo-btn sm" data-act="tb-today">Today</button>' +
+      '<button type="button" class="todo-btn sm" data-act="tb-nextd" aria-label="Next day">&rsaquo;</button>' +
+      '</div><div class="tb-day"><b>' + label + '</b><small>' +
+      (bs.length ? tbD(tot) + ' planned \u00b7 ' + dn + ' of ' + bs.length + ' done' : 'Nothing planned yet') +
+      '</small></div><input type="date" data-f="tb" value="' + day + '" aria-label="Jump to a date">' +
+      '<button type="button" class="todo-btn primary" data-act="tb-new">New block</button></div>' +
+      '<div class="tb-scroll" id="tb-scroll"><div class="tb-grid">' + hours +
+      '<div class="tb-slots">' + slots + '</div><div class="tb-bl">' + blocks + '</div>' +
+      (isT && nowM >= TB_S * 60 && nowM < TB_E * 60 ? '<div class="tb-now" id="tb-now" style="top:' + (nowM - TB_S * 60) + 'px"></div>' : '') +
+      '</div></div></section></div>';
+  }
+  function tbAfter() {
+    if (ui.tab !== 'tb') return;
+    var s = $('#tb-scroll');
+    if (!s) return;
+    if (ui._tbTop == null) {
+      var n = new Date(), m = n.getHours() * 60 + n.getMinutes();
+      ui._tbTop = Math.max(0, ui.tb === todayS() ? m - TB_S * 60 - 90 : 80);
+    }
+    s.scrollTop = ui._tbTop;
+  }
+  function tbDrawer(b) {
+    var isN = !b.id;
+    openDrawer('<header><h2>' + (isN ? 'New time block' : 'Edit time block') + '</h2><button type="button" class="todo-x" data-act="close" aria-label="Close">&times;</button></header>' +
+      '<div class="body"><form id="todo-tbf" onsubmit="return false">' +
+      '<div class="todo-fld"><label for="tb-task">Task</label><select id="tb-task" name="task"><option value="">Custom block (no task)</option>' +
+      S.tasks.filter(function (t) { return !t.done || t.id === b.task; }).sort(cmp).map(function (t) {
+        return '<option value="' + t.id + '" ' + (t.id === b.task ? 'selected' : '') + '>' + esc(t.title) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="todo-fld"><label for="tb-title">Title</label><input id="tb-title" name="title" type="text" value="' + esc(b.title || '') + '" placeholder="Uses the task name if left empty"></div>' +
+      '<div class="todo-fld"><label for="tb-date">Date</label><input id="tb-date" name="date" type="date" value="' + b.date + '"></div>' +
+      '<div class="tb-2"><div class="todo-fld"><label for="tb-start">Start</label><input id="tb-start" name="start" type="time" step="900" min="' + tbT(TB_S * 60) + '" max="' + tbT(TB_E * 60 - 15) + '" value="' + tbT(b.start) + '"></div>' +
+      '<div class="todo-fld"><label for="tb-dur">Length (minutes)</label><input id="tb-dur" name="dur" type="number" min="15" max="480" step="5" value="' + b.dur + '"></div></div>' +
+      '<div class="todo-fld"><label for="tb-col">Color</label><select id="tb-col" name="color">' + opt([['--td-blue', 'Blue'], ['--td-green', 'Green'], ['--td-navy', 'Navy']], tbColVar(b.color)) + '</select></div>' +
+      '</form></div>' +
+      '<footer><button type="button" class="todo-btn primary" data-act="tb-save" data-id="' + (b.id || '') + '">Save block</button>' +
+      (isN ? '' : '<button type="button" class="todo-btn danger" data-act="tb-del" data-id="' + b.id + '">Delete</button>') +
+      '<button type="button" class="todo-btn" data-act="close">Cancel</button></footer>');
   }
 
   /* ---------- editor ---------- */
@@ -987,6 +1149,93 @@
       ui._focus = '#todo-pq';
       persistCreate(t);
       toast('Task added');
+    },
+    'tb-side': function (e) { ui.tbSide = e.dataset.s; render(); },
+    'bd-add': function () {
+      var i = $('#todo-bd');
+      if (!i) return;
+      var ls = i.value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+      if (!ls.length) { i.focus(); return; }
+      ls.forEach(function (x) { S.dump.unshift({ id: uid(), text: x.slice(0, 300), at: Date.now() }); });
+      ui._focus = '#todo-bd';
+      render();
+      persistSettings();
+      toast(ls.length > 1 ? ls.length + ' items added' : 'Added');
+    },
+    'bd-del': function (e) {
+      S.dump = S.dump.filter(function (x) { return x.id !== e.dataset.id; });
+      render();
+      persistSettings();
+    },
+    'bd-task': function (e) {
+      var k = dumpToTask(e.dataset.id);
+      if (k) { persistSettings(); render(); toast('Moved to your tasks'); }
+    },
+    'bd-sched': function (e) {
+      var k = dumpToTask(e.dataset.id);
+      if (k) {
+        persistSettings();
+        render();
+        tbDrawer({ task: k.id, title: '', date: ui.tb, start: tbNext(), dur: 30, color: '--td-blue' });
+      }
+    },
+    'bd-all': function () {
+      var n = S.dump.length;
+      S.dump.slice().forEach(function (d) { dumpToTask(d.id); });
+      persistSettings();
+      render();
+      toast(n + ' item' + (n === 1 ? '' : 's') + ' moved to your tasks');
+    },
+    'tb-prev': function () { ui.tb = ymd(addD(pd(ui.tb), -1)); render(); },
+    'tb-nextd': function () { ui.tb = ymd(addD(pd(ui.tb), 1)); render(); },
+    'tb-today': function () { ui.tb = todayS(); ui._tbTop = null; render(); },
+    'tb-new': function (e) {
+      var m = e.dataset.min != null ? +e.dataset.min : tbNext();
+      tbDrawer({ date: ui.tb, start: tbSnap(m), dur: 30, color: '--td-blue' });
+    },
+    'tb-add': function (e) {
+      var k = task(e.dataset.id);
+      if (k) tbDrawer({ task: k.id, title: '', date: ui.tb, start: tbNext(), dur: tbEst(k), color: '--td-blue' });
+    },
+    'tb-edit': function (e) {
+      var b = S.blocks.find(function (x) { return x.id === e.dataset.id; });
+      if (b) tbDrawer(b);
+    },
+    'tb-del': function (e) {
+      if (!confirm('Delete this block?')) return;
+      S.blocks = S.blocks.filter(function (x) { return x.id !== e.dataset.id; });
+      closeDrawer();
+      render();
+      persistSettings();
+      toast('Block deleted');
+    },
+    'tb-focus': function (e) {
+      var b = S.blocks.find(function (x) { return x.id === e.dataset.id; });
+      if (!b || !b.task) return;
+      P.task = b.task;
+      if (!P.running) { P.mode = 'focus'; P.left = pmLen('focus'); }
+      ui.tab = 'pomo';
+      render();
+      persistSettings();
+      toast('Task selected. Press Start when you are ready.');
+    },
+    'tb-save': function (e) {
+      var fd = new FormData($('#todo-tbf'));
+      var k = task(fd.get('task'));
+      var title = String(fd.get('title') || '').trim() || (k ? k.title : '');
+      if (!title) { toast('Give the block a title or pick a task.'); return; }
+      var date = fd.get('date') || ui.tb;
+      var start = tbSnap(tbM(fd.get('start') || '09:00'));
+      var dur = Math.min(TB_E * 60 - start, Math.max(15, Math.round(+fd.get('dur') || 30)));
+      var b = e.dataset.id ? S.blocks.find(function (x) { return x.id === e.dataset.id; }) : null;
+      if (!b) { b = { id: uid(), done: false }; S.blocks.push(b); }
+      Object.assign(b, { title: title, task: k ? k.id : '', date: date, start: start, dur: dur, color: tbColVar(fd.get('color')) });
+      var clash = S.blocks.find(function (x) { return x !== b && x.date === date && x.start < b.start + b.dur && b.start < x.start + x.dur; });
+      ui.tb = date;
+      closeDrawer();
+      render();
+      persistSettings();
+      toast(clash ? 'Saved. It overlaps with "' + clash.title + '".' : 'Block saved');
     }
   };
 
@@ -1041,6 +1290,7 @@
         if (['todo-qt', 'todo-qd', 'todo-qh'].indexOf(e.target.id) !== -1) { e.preventDefault(); A['quick-add'](); }
         if (e.target.id === 'todo-qt2') { e.preventDefault(); A['quick-add2'](); }
         if (e.target.id === 'todo-pq') { e.preventDefault(); A['pomo-add'](); }
+        if (e.target.id === 'todo-bd' && !e.shiftKey) { e.preventDefault(); A['bd-add'](); }
         if (e.target.id === 'todo-gsearch') { ui.tab = 'list'; ui.q = e.target.value; render(); }
       }
     }, true);
@@ -1068,9 +1318,80 @@
       if (!isMounted()) return;
       if (!e.target.closest('#todo-app, #todo-drawer')) return;
       var t = e.target, ds = t.dataset || {};
+      if (ds.bdone) {
+        var blk = S.blocks.find(function (x) { return x.id === ds.bdone; });
+        if (blk) { blk.done = t.checked; render(); persistSettings(); }
+        return;
+      }
       if (ds.f) { ui[ds.f] = t.value; render(); return; }
       if (ds.done) { var k = task(ds.done); if (k) complete(k, t.checked); }
     });
+
+    /* Timebox scroll position, live now-line & drag-and-drop scheduling */
+    document.addEventListener('scroll', function (e) {
+      if (e.target && e.target.id === 'tb-scroll') ui._tbTop = e.target.scrollTop;
+    }, true);
+    var tbDragOff = 0;
+    document.addEventListener('dragstart', function (e) {
+      if (!isMounted()) return;
+      var el = e.target && e.target.closest ? e.target : null;
+      if (!el) return;
+      var b = el.closest('[data-bid]'), t = el.closest('[data-tid]'), dd = el.closest('[data-did]');
+      if (b) {
+        tbDragOff = e.clientY - b.getBoundingClientRect().top;
+        e.dataTransfer.setData('text/plain', 'b:' + b.dataset.bid);
+        e.dataTransfer.effectAllowed = 'move';
+      } else if (t) {
+        tbDragOff = 0;
+        e.dataTransfer.setData('text/plain', 't:' + t.dataset.tid);
+        e.dataTransfer.effectAllowed = 'copy';
+      } else if (dd) {
+        tbDragOff = 0;
+        e.dataTransfer.setData('text/plain', 'd:' + dd.dataset.did);
+        e.dataTransfer.effectAllowed = 'copy';
+      }
+    });
+    document.addEventListener('dragover', function (e) {
+      if (isMounted() && e.target && e.target.closest && e.target.closest('.tb-grid')) e.preventDefault();
+    });
+    document.addEventListener('drop', function (e) {
+      if (!isMounted() || !(e.target && e.target.closest && e.target.closest('.tb-grid'))) return;
+      e.preventDefault();
+      var v = (e.dataTransfer.getData('text/plain') || '').split(':');
+      var sl = $('.tb-slots');
+      if (!sl || v.length < 2) return;
+      var min = tbSnap(TB_S * 60 + Math.round((e.clientY - sl.getBoundingClientRect().top - tbDragOff) / 15) * 15);
+      if (v[0] === 'b') {
+        var b = S.blocks.find(function (x) { return x.id === v[1]; });
+        if (b) {
+          b.start = min; b.date = ui.tb; b.dur = Math.min(b.dur, TB_E * 60 - min);
+          render();
+          persistSettings();
+        }
+      } else if (v[0] === 'd') {
+        var kd = dumpToTask(v[1]);
+        if (kd) {
+          S.blocks.push({ id: uid(), title: kd.title, task: kd.id, date: ui.tb, start: min, dur: Math.min(TB_E * 60 - min, 30), color: '--td-blue', done: false });
+          render();
+          persistSettings();
+          toast('Scheduled "' + kd.title + '"');
+        }
+      } else {
+        var kt = task(v[1]);
+        if (kt) {
+          S.blocks.push({ id: uid(), title: kt.title, task: kt.id, date: ui.tb, start: min, dur: Math.min(TB_E * 60 - min, tbEst(kt)), color: '--td-blue', done: false });
+          render();
+          persistSettings();
+          toast('Scheduled "' + kt.title + '"');
+        }
+      }
+    });
+    setInterval(function () {
+      var l = $('#tb-now');
+      if (!l) return;
+      var n = new Date();
+      l.style.top = (n.getHours() * 60 + n.getMinutes() - TB_S * 60) + 'px';
+    }, 30000);
 
     document.addEventListener('pointerdown', function () { if (!ac) audio(); }, { once: true });
 

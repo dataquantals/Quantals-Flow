@@ -5,7 +5,8 @@ route: /app/
 layout: standalone
 viewport: width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content
 body_class: quantalflow-app-body
-scripts: /assets/js/mindmap-templates-catalog.js, /assets/js/template-blueprints.js, /assets/js/workspace-frameworks.js, /assets/js/wbs-tree-diagram.js, /assets/js/whiteboard-suite.js, /assets/js/app.js, /assets/js/project-os-views.js, /assets/js/project-planning.js
+styles: /assets/css/folder.css, /assets/css/project-planning.css, /assets/css/project-os.css, /assets/css/whiteboard-suite.css
+scripts: /assets/js/template-blueprints.js, /assets/js/workspace-frameworks.js, /assets/js/wbs-tree-diagram.js, /assets/js/whiteboard-suite.js, /assets/js/app.js, /assets/js/project-os-views.js, /assets/js/project-planning.js
 ---
   <div class="quantalflow-app">
     <!-- QuantalFlow App Header (mirroring https://quantalflow.com/app) -->
@@ -601,17 +602,32 @@ scripts: /assets/js/mindmap-templates-catalog.js, /assets/js/template-blueprints
 
   <!-- Add Workspace & Templates Modal -->
   <div class="quantalflow-modal-backdrop" id="modal-add-workspace" hidden style="display: none;">
-    <div class="quantalflow-modal" role="dialog" aria-modal="true" aria-labelledby="modal-add-ws-heading" style="max-width: 640px;">
+    <div class="quantalflow-modal" role="dialog" aria-modal="true" aria-labelledby="modal-add-ws-heading" style="max-width: 720px; max-height: min(90dvh, 840px); display: flex; flex-direction: column;">
       <button class="quantalflow-modal__close" id="modal-add-ws-close" type="button" aria-label="Close modal">&times;</button>
       <h3 id="modal-add-ws-heading">Add Workspace &amp; Templates</h3>
-      <p>Add or switch to a workspace module in this project, or insert a starter template:</p>
-      <div class="template-modal-grid" id="add-workspace-grid"></div>
-      <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line-soft); padding-top:14px;">
+      <p>Select a workspace module below, then choose a starter template to apply:</p>
+      <div class="qf-ws-modal__scroll">
+        <div class="template-modal-grid" id="add-workspace-grid" style="margin-bottom: 10px;"></div>
+        <div class="qf-ws-templates" id="add-workspace-templates">
+          <div class="qf-ws-templates__head">
+            <span class="qf-ws-templates__title-wrap">
+              <h4 class="qf-ws-templates__title" id="add-workspace-templates-title">Starter Templates</h4>
+              <span class="qf-ws-templates__count" id="add-workspace-templates-count"></span>
+            </span>
+            <span class="qf-ws-templates__hint">Click a template to choose, or double-click to apply</span>
+          </div>
+          <div class="qf-ws-templates__grid" id="add-workspace-templates-grid" role="radiogroup" aria-label="Starter templates"></div>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; border-top:1px solid var(--line-soft); padding-top:14px; margin-top:4px;">
         <button class="btn btn--ghost" id="btn-templates" type="button" style="display:inline-flex; align-items:center; gap:7px;">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>
           <span>Browse All Canvas Templates&hellip;</span>
         </button>
-        <button class="btn btn--ghost" id="modal-add-ws-cancel" type="button">Close</button>
+        <div class="qf-ws-modal__foot-actions">
+          <button class="btn btn--ghost" id="modal-add-ws-cancel" type="button">Close</button>
+          <button class="qf-ws-modal__primary-btn" id="modal-add-ws-apply" type="button">Open Workspace</button>
+        </div>
       </div>
     </div>
   </div>

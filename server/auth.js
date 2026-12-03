@@ -280,7 +280,7 @@ export function createUser({ email, name, passwordHash, role = 'member' }) {
   }
 }
 
-export async function findOrCreateOAuthUser({ email, name, avatarUrl = '' }) {
+export async function findOrCreateClerkUser({ email, name, avatarUrl = '' }) {
   const normalized = normalizeEmail(email);
   let existing = findUserByEmail(normalized);
   if (!config.isTest) {

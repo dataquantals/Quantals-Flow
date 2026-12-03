@@ -4,7 +4,8 @@ description: Your QuantalFlow workspace hub. Create, search, and collaborate on 
 route: /dashboard/
 layout: standalone
 body_class: dash-body
-scripts: /assets/js/workspace-nav.js, /assets/js/workspace-router.js, /assets/js/mindmap-templates-catalog.js, /assets/js/template-blueprints.js, /assets/js/workspace-frameworks.js, /assets/js/folder.js, /assets/js/new-folder.js, /assets/js/dashboard-files.js, /assets/js/dashboard.js
+styles: /assets/css/folder.css
+scripts: /assets/js/workspace-nav.js, /assets/js/workspace-router.js, /assets/js/folder.js, /assets/js/new-folder.js, /assets/js/dashboard-files.js, /assets/js/dashboard.js
 ---
   <header class="dash-top">
     <a class="logo" href="/" aria-label="QuantalFlow home">
@@ -18,7 +19,7 @@ scripts: /assets/js/workspace-nav.js, /assets/js/workspace-router.js, /assets/js
     </div>
 
     <div class="dash-top__right">
-      <a class="btn btn--ghost dash-profile-btn" id="auth-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
+      <a class="btn btn--ghost dash-profile-btn" id="clerk-user-mount" href="/profile/" title="Profile Settings" style="padding: 6px 14px; font-size: 13px; text-decoration: none;">
         <span class="dash-profile-avatar" id="dash-initial">&mdash;</span>
         <span id="dash-profile-name">Profile</span>
       </a>
