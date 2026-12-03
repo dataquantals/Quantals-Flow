@@ -16,10 +16,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&family=Fragment+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/assets/css/styles.css?v=7764b56e" />
+  <link rel="stylesheet" href="/assets/css/styles.css?v=ecd360a2" />
   <link rel="stylesheet" href="/assets/css/pages.css?v=3a434a70" />
-  <link rel="stylesheet" href="/assets/css/org-switcher.css?v=4006aa62" />
-  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=087af7d7" />
+  <link rel="stylesheet" href="/assets/css/org-switcher.css?v=0790f97f" />
+  <link rel="stylesheet" href="/assets/css/mobile-ux.css?v=e5db30ed" />
   <link rel="stylesheet" href="/assets/css/folder.css?v=84a0fa3c" />
   <link rel="icon" href="/assets/img/favicon.ico?v=53abecbc" sizes="16x16 32x32 48x48" />
   <link rel="icon" type="image/png" href="/assets/img/favicon-192.png?v=c3219264" sizes="192x192" />
@@ -29,8 +29,8 @@
   <script src="/assets/js/optimistic-ui.js?v=6ed26112"></script>
   <script src="/assets/js/lazy-loader.js?v=592567eb"></script>
   <script src="/assets/js/qf-dialog.js?v=d8c68d83"></script>
-  <script src="/assets/js/org-switcher.js?v=d382b83a" defer></script>
-  <script src="/assets/js/mobile-ux.js?v=91b8c7c0" defer></script>
+  <script src="/assets/js/org-switcher.js?v=a6545405" defer></script>
+  <script src="/assets/js/mobile-ux.js?v=62d72899" defer></script>
 </head>
 <body class="dash-body">
 
@@ -222,6 +222,31 @@
         <div class="dash-stat"><p class="dash-stat__num" id="dash-starred-count">2</p><p>Starred boards</p></div>
         <div class="dash-stat"><p class="dash-stat__num">3</p><p>Team Spaces</p></div>
         <div class="dash-stat"><p class="dash-stat__num" id="dash-role-stat">&mdash;</p><p>Your role</p></div>
+      </section>
+
+      <!-- My Tasks (synced with /dashboard/todo/) -->
+      <section class="dash-tasks" id="dash-tasks-section" aria-label="My Tasks">
+        <div class="dash-tasks__header">
+          <div class="dash-tasks__title-group">
+            <h2>My Tasks</h2>
+            <span class="dash-tasks__summary" id="dash-tasks-summary"></span>
+          </div>
+          <a class="dash-tasks__open-link" href="/dashboard/todo/">Open To-do List &rarr;</a>
+        </div>
+
+        <form class="dash-tasks__quick" id="dash-tasks-form" autocomplete="off">
+          <input id="dash-tasks-input" type="text" placeholder="Add a task and press Enter" aria-label="New task title" maxlength="200" />
+          <input id="dash-tasks-due" type="date" aria-label="Due date" />
+          <button type="submit" class="btn btn--blue dash-tasks__add-btn">Add</button>
+        </form>
+
+        <div class="dash-tasks__list" id="dash-tasks-list" aria-live="polite">
+          <div class="dash-tasks__empty">Loading tasks&hellip;</div>
+        </div>
+
+        <div class="dash-tasks__footer" id="dash-tasks-footer" hidden>
+          <button type="button" class="dash-tasks__more-btn" id="dash-tasks-more"></button>
+        </div>
       </section>
       </div>
 
@@ -522,11 +547,11 @@
     </div>
   </div>
 
-<script src="/assets/js/workspace-nav.js?v=4543dc38" defer></script>
-  <script src="/assets/js/workspace-router.js?v=de37eac7" defer></script>
+<script src="/assets/js/workspace-nav.js?v=d37c753a" defer></script>
+  <script src="/assets/js/workspace-router.js?v=d15b4bfc" defer></script>
   <script src="/assets/js/folder.js?v=43015a90" defer></script>
   <script src="/assets/js/new-folder.js?v=324e2807" defer></script>
   <script src="/assets/js/dashboard-files.js?v=648a65e2" defer></script>
-  <script src="/assets/js/dashboard.js?v=9d40f6ba" defer></script>
+  <script src="/assets/js/dashboard.js?v=95ec4648" defer></script>
 </body>
 </html>

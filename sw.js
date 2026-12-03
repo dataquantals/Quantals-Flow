@@ -1,7 +1,7 @@
 /* ==========================================================================
    QuantalFlow PWA Service Worker — Offline-First Caching & Push Support
    ========================================================================== */
-const CACHE_NAME = 'quantalflow-v1';
+const CACHE_NAME = 'quantalflow-v3';
 const APP_SHELL = [
   '/dashboard/',
   '/dashboard/leaf/',
@@ -43,19 +43,34 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && (url.pathname === '/api/leaf' || url.pathname === '/api/boards' || url.pathname === '/api/auth/me')) {
+          if (res.status === 401) {
+            caches.open(CACHE_NAME).then((c) => {
+              c.keys().then((keys) => keys.forEach((k) => {
+                if (new URL(k.url).pathname.startsWith('/api/')) c.delete(k);
+              }));
+            }).catch(() => {});
+            return res;
+          }
+          if (res.ok && (url.pathname === '/api/leaf' || url.pathname === '/api/boards' || url.pathname === '/api/todos' || url.pathname === '/api/auth/me')) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || new Response(JSON.stringify({ offline: true }), { status: 503, headers: { 'Content-Type': 'application/json' } })))
+        .catch(() => caches.match(req).then((cached) => cached || new Response(
+          JSON.stringify({ offline: true, error: 'Server is unreachable or you are offline. Check that the server is running and retry.' }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } }
+        )))
     );
     return;
   }
 
-  // HTML navigation: network-first, fall back to cache when offline
-  if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
+  // HTML navigation & SPA router HTML fetches: network-first, fall back to cache when offline
+  if (
+    req.mode === 'navigate' ||
+    req.headers.get('X-QuantalFlow-Router') === '1' ||
+    (req.headers.get('accept') || '').includes('text/html')
+  ) {
     event.respondWith(
       fetch(req)
         .then((res) => {

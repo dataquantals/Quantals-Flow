@@ -2467,6 +2467,11 @@
       if (a && a.dataset.a === 'add') { addPage(id); return; }
       if (a && a.dataset.a === 'del') { deletePage(id); return; }
       selectPage(id);
+      if (window.innerWidth <= 860) {
+        var sb = $('#lf-sidebar');
+        if (sb) sb.classList.add('lf-hidden');
+        syncSidebarDrawerState();
+      }
     });
     $('#lf-treeFilter').oninput = renderTree;
     $('#lf-btnRootAdd').onclick = function () { addPage(null); };
@@ -2575,7 +2580,40 @@
       }
       if ($('#lf-fq').value && !$('#lf-findbar').classList.contains('lf-hidden')) doFind();
     }
-    $('#lf-btnSide').onclick = function () { $('#lf-sidebar').classList.toggle('lf-hidden'); };
+    function syncSidebarDrawerState() {
+      var sb = $('#lf-sidebar');
+      var bd = $('#lf-sidebar-backdrop');
+      if (!sb) return;
+      var isMobile = window.innerWidth <= 860;
+      var isOpen = isMobile && !sb.classList.contains('lf-hidden');
+      if (bd) bd.classList.toggle('lf-hidden', !isOpen);
+      document.body.classList.toggle('lf-sidebar-open', isOpen);
+    }
+    var lfBackdrop = $('#lf-sidebar-backdrop');
+    if (lfBackdrop) {
+      lfBackdrop.onclick = function () {
+        var sb = $('#lf-sidebar');
+        if (sb) sb.classList.add('lf-hidden');
+        syncSidebarDrawerState();
+      };
+    }
+    $('#lf-btnSide').onclick = function () {
+      $('#lf-sidebar').classList.toggle('lf-hidden');
+      syncSidebarDrawerState();
+    };
+    window.addEventListener('resize', syncSidebarDrawerState);
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && document.body.classList.contains('lf-sidebar-open')) {
+        var sb = $('#lf-sidebar');
+        if (sb) sb.classList.add('lf-hidden');
+        syncSidebarDrawerState();
+      }
+    });
+    if (window.innerWidth <= 860) {
+      var initSb = $('#lf-sidebar');
+      if (initSb) initSb.classList.add('lf-hidden');
+    }
+    syncSidebarDrawerState();
 
     /* status & emoji */
     $('#lf-statusBadge').onclick = function (e) {

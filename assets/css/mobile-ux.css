@@ -86,10 +86,12 @@ input, textarea, select, [contenteditable="true"], .quote-sheet p, .lf-sheet {
 }
 
 /* Hide persistent mobile bottom chrome while virtual keyboard is open,
-   and on the fullscreen canvas app (/app/) where the canvas owns its own
-   bottom tool dock, undo/redo bar, and zoom/fit controls. */
+   when a sidebar drawer is open, and on the fullscreen canvas app (/app/) where
+   the canvas owns its own bottom tool dock, undo/redo bar, and zoom/fit controls. */
 body.qf-kb-open .qf-mob-nav,
 body.qf-kb-open .qf-mob-fab,
+body.lf-sidebar-open .qf-mob-fab,
+body.dash-drawer-locked .qf-mob-fab,
 body.quantalflow-app-body .qf-mob-nav,
 body.quantalflow-app-body .qf-mob-fab,
 body.quantalflow-app-body .qf-mob-reset-zoom {
@@ -115,14 +117,27 @@ body.quantalflow-app-body .qf-mob-reset-zoom {
   #leaf-app .lf-rpanel {
     display: none;
   }
+  #leaf-app .lf-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 950;
+    background: rgba(0, 0, 0, 0.4);
+    -webkit-tap-highlight-color: transparent;
+  }
+  #leaf-app .lf-sidebar-backdrop.lf-hidden {
+    display: none !important;
+  }
   #leaf-app .lf-sidebar {
     position: fixed;
-    top: 56px;
+    top: 0;
     left: 0;
-    bottom: calc(var(--qf-mob-nav-h) + var(--qf-safe-b));
-    z-index: 220;
-    width: min(270px, 82vw);
-    box-shadow: 8px 0 28px rgba(15, 23, 42, 0.16);
+    bottom: 0;
+    z-index: 960;
+    width: min(286px, 84vw);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: 12px 0 36px rgba(15, 23, 42, 0.28);
   }
   #leaf-app .lf-sheet {
     padding: 20px 16px;

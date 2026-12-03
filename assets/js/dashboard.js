@@ -1095,4 +1095,272 @@
       });
     });
   }
+
+  /* ==========================================================================
+     Dashboard "My Tasks" Widget (synced with /api/todos & /dashboard/todo/)
+     ========================================================================== */
+  (function initDashboardTasks() {
+    var section = document.getElementById('dash-tasks-section');
+    var listEl = document.getElementById('dash-tasks-list');
+    var summaryEl = document.getElementById('dash-tasks-summary');
+    var formEl = document.getElementById('dash-tasks-form');
+    var inputEl = document.getElementById('dash-tasks-input');
+    var dueEl = document.getElementById('dash-tasks-due');
+    var footerEl = document.getElementById('dash-tasks-footer');
+    var moreBtn = document.getElementById('dash-tasks-more');
+    if (!section || !listEl) return;
+
+    var DEFAULT_LIMIT = 8;
+    var DEFTIME = '08:00';
+    var tasksState = [];
+    var listsState = ['General'];
+    var showAll = false;
+    var inFlight = 0;
+
+    var escHtml = function (s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+    };
+    var ymd = function (d) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    };
+    var todayS = function () { return ymd(new Date()); };
+    var pd = function (s) { return new Date(s + 'T00:00:00'); };
+    var addD = function (d, n) { var x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    var dueTs = function (t) { return t.due ? new Date(t.due + 'T' + (t.time || DEFTIME) + ':00').getTime() : null; };
+    var isOverdue = function (t) { return !t.done && t.due && (t.time ? dueTs(t) < Date.now() : t.due < todayS()); };
+    var fmtDue = function (t) {
+      if (!t.due) return '';
+      var td = todayS();
+      var tm = ymd(addD(new Date(), 1));
+      var day = t.due === td ? 'Today' : t.due === tm ? 'Tomorrow' : pd(t.due).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+      return day + (t.time ? ', ' + t.time : '');
+    };
+    var nextDue = function (t) {
+      var d = pd(t.due);
+      if (t.repeat === 'daily') d.setDate(d.getDate() + 1);
+      else if (t.repeat === 'weekly') d.setDate(d.getDate() + 7);
+      else if (t.repeat === 'monthly') d.setMonth(d.getMonth() + 1);
+      else if (t.repeat === 'weekdays') { do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6); }
+      return ymd(d);
+    };
+    var sortOpen = function (a, b) {
+      var ao = isOverdue(a) ? 0 : 1;
+      var bo = isOverdue(b) ? 0 : 1;
+      if (ao !== bo) return ao - bo;
+      return ((a.due || '9') + (a.time || DEFTIME)).localeCompare((b.due || '9') + (b.time || DEFTIME)) ||
+        String(a.title || '').localeCompare(String(b.title || ''));
+    };
+
+    var syncChannel = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        syncChannel = new BroadcastChannel('qf_todos_sync');
+        syncChannel.onmessage = function () {
+          if (inFlight === 0) fetchDashboardTasks(true);
+        };
+      }
+    } catch (e) {}
+
+    function notifySync() {
+      if (syncChannel) {
+        try { syncChannel.postMessage({ ts: Date.now() }); } catch (e) {}
+      }
+    }
+
+    function renderTasks() {
+      var open = tasksState.filter(function (t) { return !t.done; }).sort(sortOpen);
+      var td = todayS();
+      var overCount = open.filter(isOverdue).length;
+      var todayCount = open.filter(function (t) { return !isOverdue(t) && t.due === td; }).length;
+
+      if (summaryEl) {
+        if (!open.length) {
+          summaryEl.textContent = 'All caught up';
+        } else {
+          var parts = [open.length + ' open'];
+          if (overCount) parts.push(overCount + ' overdue');
+          if (todayCount) parts.push(todayCount + ' due today');
+          summaryEl.textContent = parts.join(' \u00b7 ');
+        }
+      }
+
+      if (!open.length) {
+        listEl.innerHTML = '<div class="dash-tasks__empty">No open tasks. Add one above or open your To-do List.</div>';
+        if (footerEl) footerEl.hidden = true;
+        return;
+      }
+
+      var visible = showAll ? open : open.slice(0, DEFAULT_LIMIT);
+      listEl.innerHTML = visible.map(function (t) {
+        var over = isOverdue(t);
+        var isToday = !over && t.due === td;
+        var dueClass = over ? 'dash-tasks__due dash-tasks__due--over' : isToday ? 'dash-tasks__due dash-tasks__due--today' : 'dash-tasks__due';
+        var prio = t.prio === 'high' ? 'high' : t.prio === 'low' ? 'low' : 'med';
+        var prioTitle = prio === 'high' ? 'High priority' : prio === 'low' ? 'Low priority' : 'Medium priority';
+        return '<div class="dash-tasks__item">' +
+          '<input class="dash-tasks__check" type="checkbox" data-dash-todo-done="' + escHtml(t.id) + '" aria-label="Mark ' + escHtml(t.title) + ' as done" />' +
+          '<div class="dash-tasks__body">' +
+            '<a class="dash-tasks__title" href="/dashboard/todo/" title="' + escHtml(t.title) + '">' + escHtml(t.title) + '</a>' +
+            '<div class="dash-tasks__meta">' +
+              (t.due ? '<span class="' + dueClass + '">' + escHtml(fmtDue(t)) + '</span>' : '') +
+              (t.list ? '<span class="dash-tasks__list-tag">' + escHtml(t.list) + '</span>' : '') +
+              '<span class="dash-tasks__prio dash-tasks__prio--' + prio + '" title="' + prioTitle + '"></span>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      if (footerEl && moreBtn) {
+        if (open.length > DEFAULT_LIMIT) {
+          footerEl.hidden = false;
+          moreBtn.textContent = showAll ? 'Show fewer' : 'Show all ' + open.length + ' tasks';
+        } else {
+          footerEl.hidden = true;
+        }
+      }
+    }
+
+    async function fetchDashboardTasks(silent) {
+      try {
+        var res = await fetch('/api/todos', { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) {
+          if (!silent && !tasksState.length) {
+            listEl.innerHTML = '<div class="dash-tasks__empty">Could not load tasks right now.</div>';
+          }
+          return;
+        }
+        var data = await res.json();
+        if (inFlight > 0) return;
+        tasksState = Array.isArray(data.tasks) ? data.tasks : [];
+        if (Array.isArray(data.lists) && data.lists.length) listsState = data.lists;
+        renderTasks();
+      } catch (e) {
+        if (!silent && !tasksState.length) {
+          listEl.innerHTML = '<div class="dash-tasks__empty">Could not load tasks right now.</div>';
+        }
+      }
+    }
+
+    if (moreBtn) {
+      moreBtn.addEventListener('click', function () {
+        showAll = !showAll;
+        renderTasks();
+      });
+    }
+
+    if (formEl && inputEl) {
+      formEl.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var title = inputEl.value.trim();
+        if (!title) {
+          inputEl.focus();
+          return;
+        }
+        var due = dueEl ? dueEl.value : '';
+        var newTask = {
+          id: 'td_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
+          title: title,
+          notes: '',
+          due: due,
+          time: '',
+          prio: 'med',
+          list: listsState[0] || 'General',
+          repeat: '',
+          remind: due ? [0] : [],
+          custom: '',
+          alert: 'ring',
+          sound: 'bell',
+          done: false,
+          doneAt: 0,
+          doneCount: 0,
+          snooze: 0,
+          fired: {},
+          est: 0,
+          pomos: 0
+        };
+
+        var prev = tasksState.slice();
+        tasksState.push(newTask);
+        inputEl.value = '';
+        if (dueEl) dueEl.value = '';
+        renderTasks();
+
+        inFlight++;
+        try {
+          var res = await fetch('/api/todos', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(newTask)
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          var saved = await res.json().catch(function () { return {}; });
+          if (saved && saved.task) {
+            var idx = tasksState.findIndex(function (x) { return x.id === newTask.id; });
+            if (idx !== -1) tasksState[idx] = saved.task;
+          }
+          notifySync();
+        } catch (err) {
+          tasksState = prev;
+          inputEl.value = title;
+          if (dueEl) dueEl.value = due;
+          renderTasks();
+        } finally {
+          inFlight = Math.max(0, inFlight - 1);
+        }
+      });
+    }
+
+    listEl.addEventListener('change', async function (e) {
+      var cb = e.target.closest('[data-dash-todo-done]');
+      if (!cb) return;
+      var id = cb.getAttribute('data-dash-todo-done');
+      var t = tasksState.find(function (x) { return x.id === id; });
+      if (!t) return;
+
+      var snapshot = Object.assign({}, t);
+      var payload = (t.repeat && t.due)
+        ? { done: true, nextDue: nextDue(t) }
+        : { done: true, doneAt: Date.now() };
+
+      if (payload.nextDue) {
+        t.due = payload.nextDue;
+        t.fired = {};
+        t.snooze = 0;
+        t.doneCount = (t.doneCount || 0) + 1;
+      } else {
+        t.done = true;
+        t.doneAt = payload.doneAt;
+      }
+      renderTasks();
+
+      inFlight++;
+      try {
+        var res = await fetch('/api/todos/' + encodeURIComponent(id) + '/toggle', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        notifySync();
+      } catch (err) {
+        Object.assign(t, snapshot);
+        renderTasks();
+      } finally {
+        inFlight = Math.max(0, inFlight - 1);
+      }
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && inFlight === 0) fetchDashboardTasks(true);
+    });
+    window.addEventListener('focus', function () {
+      if (inFlight === 0) fetchDashboardTasks(true);
+    });
+
+    fetchDashboardTasks(false);
+  })();
 })();

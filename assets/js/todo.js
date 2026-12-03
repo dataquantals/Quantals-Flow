@@ -147,7 +147,10 @@
       throw new Error('Not authenticated');
     }
     var data = await res.json().catch(function () { return {}; });
-    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if (!res.ok) {
+      var msg = data.error || (res.status === 503 && data.offline ? 'Server unreachable or offline. Please retry.' : ('HTTP ' + res.status));
+      throw new Error(msg);
+    }
     return data;
   }
 
@@ -194,6 +197,10 @@
       render();
       if (!silent && err.message !== 'Not authenticated') {
         toast('Could not load tasks: ' + err.message);
+        var viewEl = $('#todo-view');
+        if (viewEl && window.QFLazy && typeof window.QFLazy.showRetryBanner === 'function') {
+          window.QFLazy.showRetryBanner(viewEl, err.message, function () { fetchTodos(false); });
+        }
       }
     }
   }
@@ -381,20 +388,30 @@
   };
   var GROUPS = ['Classical', 'Professional', 'Alerts'];
 
+  var playSeq = 0;
   function playSound(k, vol) {
     var c = audio();
     if (!c) return;
-    if (lastBus) {
-      try {
-        lastBus.gain.cancelScheduledValues(c.currentTime);
-        lastBus.gain.setTargetAtTime(0, c.currentTime, 0.02);
-      } catch (e) {}
+    var seqId = ++playSeq;
+    var trigger = function () {
+      if (seqId !== playSeq) return;
+      if (lastBus) {
+        try {
+          lastBus.gain.cancelScheduledValues(c.currentTime);
+          lastBus.gain.setTargetAtTime(0, c.currentTime, 0.02);
+        } catch (e) {}
+      }
+      bus = c.createGain();
+      bus.gain.value = vol == null ? 1 : vol;
+      bus.connect(c.destination);
+      lastBus = bus;
+      try { (SOUNDS[k] || SOUNDS.bell)[1](); } finally { bus = null; }
+    };
+    if (c.state === 'suspended' && typeof c.resume === 'function') {
+      c.resume().then(trigger).catch(function () {});
+    } else {
+      trigger();
     }
-    bus = c.createGain();
-    bus.gain.value = vol == null ? 1 : vol;
-    bus.connect(c.destination);
-    lastBus = bus;
-    try { (SOUNDS[k] || SOUNDS.bell)[1](); } finally { bus = null; }
   }
   var soundName = function (k) { return (SOUNDS[k] || SOUNDS.bell)[0]; };
   var soundPicker = function (cur) {
@@ -967,7 +984,10 @@
     var l = $('#todo-sp-list'), b = $('#todo-sp-btn');
     if (!l || !b) return;
     var open = force === undefined ? l.hidden : force;
+    clearTimeout(hoverT);
+    hoverEl = null;
     if (open) {
+      audio();
       l.hidden = false;
       b.setAttribute('aria-expanded', 'true');
       l.style.top = ''; l.style.bottom = '';
@@ -1245,24 +1265,41 @@
     if (listenersBound) return;
     listenersBound = true;
 
-    document.addEventListener('mouseover', function (e) {
-      if (!isMounted()) return;
-      var o = e.target.closest && e.target.closest('.todo-sp-o');
-      if (!o) { hoverEl = null; return; }
+    function previewSoundOption(o) {
+      if (!o || !S.sound) return;
+      var volInput = $('#pm-vol');
+      var vol = volInput ? Math.min(1, Math.max(0, (+volInput.value) / 100)) : undefined;
+      playSound(o.dataset.v, vol);
+    }
+
+    document.addEventListener('pointerover', function (e) {
+      if (!isMounted() || e.pointerType === 'touch') return;
+      var o = e.target && e.target.closest ? e.target.closest('.todo-sp-o') : null;
+      if (!o) {
+        if (hoverEl) { clearTimeout(hoverT); hoverEl = null; }
+        return;
+      }
       if (o === hoverEl) return;
-      hoverEl = o; clearTimeout(hoverT);
+      hoverEl = o;
+      clearTimeout(hoverT);
       if (!S.sound) return;
-      hoverT = setTimeout(function () { if (hoverEl === o) playSound(o.dataset.v); }, 90);
+      hoverT = setTimeout(function () {
+        if (hoverEl === o) previewSoundOption(o);
+      }, 90);
     });
-    document.addEventListener('mouseout', function (e) {
-      if (e.target.closest && e.target.closest('.todo-sp-list') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.todo-sp-o'))) {
-        clearTimeout(hoverT); hoverEl = null;
+    document.addEventListener('pointerout', function (e) {
+      if (e.target && e.target.closest && e.target.closest('.todo-sp-list') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.todo-sp-o'))) {
+        clearTimeout(hoverT);
+        hoverEl = null;
       }
     });
     document.addEventListener('focusin', function (e) {
       if (!isMounted()) return;
-      var o = e.target.closest && e.target.closest('.todo-sp-o');
-      if (o && S.sound) { clearTimeout(hoverT); hoverT = setTimeout(function () { playSound(o.dataset.v); }, 90); }
+      var o = e.target && e.target.closest ? e.target.closest('.todo-sp-o') : null;
+      if (o && S.sound) {
+        clearTimeout(hoverT);
+        hoverT = setTimeout(function () { previewSoundOption(o); }, 90);
+      }
     });
     document.addEventListener('keydown', function (e) {
       if (!isMounted()) return;
@@ -1393,7 +1430,9 @@
       l.style.top = (n.getHours() * 60 + n.getMinutes() - TB_S * 60) + 'px';
     }, 30000);
 
-    document.addEventListener('pointerdown', function () { if (!ac) audio(); }, { once: true });
+    document.addEventListener('pointerdown', function () {
+      if (!ac || ac.state === 'suspended') audio();
+    });
 
     setInterval(function () {
       if (!P.running) return;
