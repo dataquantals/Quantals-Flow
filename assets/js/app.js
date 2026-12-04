@@ -261,7 +261,7 @@
     } catch (e) {}
   }
 
-  function recordBoardAccess(activeBoardId) {
+  function recordBoardAccess(activeBoardId, activeModule) {
     if (!activeBoardId || activeBoardId === 'new-collaborative-board') return;
     var wsId = getActiveWorkspaceId();
     saveLastActiveBoardId(activeBoardId, wsId);
@@ -269,8 +269,9 @@
       fetch('/api/boards/' + encodeURIComponent(activeBoardId) + '/access', {
         method: 'POST',
         credentials: 'same-origin',
+        keepalive: true,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId: wsId })
+        body: JSON.stringify({ workspaceId: wsId, activeModule: activeModule || undefined })
       })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
@@ -4452,6 +4453,7 @@
     // Leaf is a dedicated collaborative document workspace linked 1:1 to this board & title.
     if (normalized === 'leaf') {
       ensureModuleEnabled('leaf');
+      recordBoardAccess(boardId, 'leaf');
       scheduleSave();
       var titleInput = document.getElementById('board-title-input');
       var liveTitle = (titleInput && titleInput.value.trim()) || 'Untitled Board';
@@ -4491,6 +4493,7 @@
       boardModules[currentActiveModule] = { version: 2, items: [], connectors: [], paths: [] };
     }
     syncWorkspaceSwitcherUI(currentActiveModule);
+    recordBoardAccess(boardId, currentActiveModule);
 
     var liveTitle = titleInput ? titleInput.value.trim() : '';
     var currentTitle = liveTitle || 'Project Workspace';
@@ -4622,7 +4625,7 @@
         if (myLoadSeq !== loadBoardSeq) return;
         if (board) {
           boardId = board.id || boardId;
-          recordBoardAccess(boardId);
+          recordBoardAccess(boardId, explicitMod || '');
           serverBoardVersion = board.version || 1;
           loadedStateRef = (board.state && board.state.version === 2) ? board.state : null;
           if (titleInput && board.title) {
@@ -4641,10 +4644,23 @@
           // Determine active module:
           // 1. Explicit module in URL (?module=...) wins.
           // 2. Otherwise default to board's activeModule or 'project-planning'.
+          // The user's own last-used module/page (per-user, e.g. Leaf) wins over the board default.
+          var userLastMod = (board.lastActiveModule && PROJECT_MODULES.indexOf(board.lastActiveModule) !== -1)
+            ? board.lastActiveModule
+            : '';
           var stateActiveMod = (board.state && board.state.activeModule && PROJECT_MODULES.indexOf(board.state.activeModule) !== -1)
             ? board.state.activeModule
             : '';
-          var resolvedModule = explicitMod || stateActiveMod || DEFAULT_WORKSPACE_MODULE;
+          if (!explicitMod && userLastMod === 'leaf') {
+            var leafEnabled = (board.state && Array.isArray(board.state.enabledModules)) ? board.state.enabledModules.slice() : [];
+            if (leafEnabled.indexOf('leaf') === -1) leafEnabled.push('leaf');
+            window.location.replace('/dashboard/leaf/?board=' + encodeURIComponent(boardId) +
+              '&title=' + encodeURIComponent(board.title || 'Untitled Board') +
+              '&modules=' + encodeURIComponent(leafEnabled.join(',')) +
+              '&from=' + encodeURIComponent(stateActiveMod || DEFAULT_WORKSPACE_MODULE));
+            return;
+          }
+          var resolvedModule = explicitMod || userLastMod || stateActiveMod || DEFAULT_WORKSPACE_MODULE;
           currentActiveModule = resolvedModule;
           savedActiveModule = stateActiveMod || resolvedModule;
 

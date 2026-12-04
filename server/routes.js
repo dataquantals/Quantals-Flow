@@ -900,7 +900,7 @@ export function createApi(limiter) {
       return sendJson(res, 200, { boards, total, hasMore, nextOffset, workspaceId });
     },
 
-    /** POST /api/boards/:id/access — record per-user MRU board open timestamp */
+    /** POST /api/boards/:id/access — record per-user MRU board open timestamp & last active module/page */
     async recordBoardAccessApi(req, res, boardId) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
@@ -920,11 +920,34 @@ export function createApi(limiter) {
       const workspaceId = String((body && body.workspaceId) || '').trim() ||
         (orgCtx && orgCtx.activeOrg && orgCtx.activeOrg.id) ||
         'default';
+      const activeModule = body && body.activeModule
+        ? String(body.activeModule).trim().toLowerCase()
+        : '';
       const activity = recordBoardAccess({
         userId: user.id,
         workspaceId,
-        boardId: board.id
+        boardId: board.id,
+        activeModule: activeModule || undefined
       });
+
+      // Also sync activeModule into the board's state when the user has edit permission
+      if (activeModule && (!board.capabilities || board.capabilities.canEdit !== false)) {
+        const curState = (board.state && typeof board.state === 'object') ? { ...board.state } : null;
+        if (curState && curState.activeModule !== activeModule) {
+          const enabled = Array.isArray(curState.enabledModules) ? curState.enabledModules.slice() : [];
+          if (!enabled.includes(activeModule)) enabled.push(activeModule);
+          curState.enabledModules = enabled;
+          curState.activeModule = activeModule;
+          if (!curState.modules || typeof curState.modules !== 'object') curState.modules = {};
+          if (!curState.modules[activeModule] || typeof curState.modules[activeModule] !== 'object') {
+            curState.modules[activeModule] = { version: 2, items: [], connectors: [], paths: [] };
+          }
+          try {
+            upsertBoard({ id: board.id, userId: user.id, state: curState });
+          } catch {}
+        }
+      }
+
       cacheDel(`boards:${user.id}:${workspaceId}:all`).catch(() => {});
       cacheDel(`boards:${user.id}:${workspaceId}:starred`).catch(() => {});
       cacheDel(`boards:${user.id}:all`).catch(() => {});
@@ -933,7 +956,8 @@ export function createApi(limiter) {
         ok: true,
         boardId: board.id,
         workspaceId,
-        lastOpenedAt: activity ? activity.lastOpenedAt : Date.now()
+        lastOpenedAt: activity ? activity.lastOpenedAt : Date.now(),
+        lastActiveModule: (activity && activity.lastActiveModule) || activeModule || board.lastActiveModule || null
       });
     },
 
@@ -1182,7 +1206,7 @@ export function createApi(limiter) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
       try {
-        let board = getBoardById(boardId, user.id);
+        let board = getBoardById(boardId, user.id) || findBoardBySlug(boardId, user.id);
         if (!board) {
           board = await hydrateBoardFromConvex(boardId, user.id);
         }
@@ -1223,6 +1247,15 @@ export function createApi(limiter) {
             await syncBoardToConvex({ ...saved, version: nextVer }, user.id);
           }
         }
+        const orgCtx = getActiveOrgContext(user.id);
+        const wsId = (orgCtx && orgCtx.activeOrg && orgCtx.activeOrg.id) || 'default';
+        recordBoardAccess({
+          userId: user.id,
+          workspaceId: wsId,
+          boardId: board.id,
+          activeModule: state.activeModule
+        });
+        cacheDel(`boards:${user.id}:${wsId}:all`).catch(() => {});
         cacheDel(`boards:${user.id}:all`).catch(() => {});
         return sendJson(res, 200, {
           ok: true,

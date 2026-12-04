@@ -180,6 +180,18 @@
     var linkedBoardTitle = safeDecodeParam(urlParams.get('title')) || 'Workspace Docs';
     var linkedModulesParam = safeDecodeParam(urlParams.get('modules'));
     var isBoardScoped = Boolean(linkedBoardId);
+    if (isBoardScoped && linkedBoardId !== 'new-collaborative-board') {
+      // Remember Leaf as this user's last-used page for the board so the dashboard card reopens here.
+      try {
+        fetch('/api/boards/' + encodeURIComponent(linkedBoardId) + '/access', {
+          method: 'POST',
+          credentials: 'same-origin',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ activeModule: 'leaf' })
+        }).catch(function () {});
+      } catch (e) {}
+    }
     var boardSpaceId = isBoardScoped
       ? ('board_' + linkedBoardId.replace(/[^a-zA-Z0-9_-]/g, '_'))
       : null;

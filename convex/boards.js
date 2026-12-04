@@ -45,12 +45,16 @@ function normalizeStateJson(stateJson) {
   }
 }
 
-function present(row, lastOpenedAt = null) {
+function present(row, lastOpenedAt = null, lastActiveModule = null) {
   let state = null;
   try {
     state = row.stateJson ? normalizeStateObject(JSON.parse(row.stateJson)) : null;
   } catch {
     state = null;
+  }
+  const resolvedModule = lastActiveModule || (state && state.activeModule) || null;
+  if (state && resolvedModule) {
+    state = { ...state, activeModule: resolvedModule };
   }
   return {
     _id: row._id,
@@ -61,6 +65,8 @@ function present(row, lastOpenedAt = null) {
     version: row.stateVersion || 1,
     stateVersion: row.stateVersion || 1,
     state,
+    activeModule: resolvedModule,
+    lastActiveModule: resolvedModule,
     hasSavedState: Boolean(row.stateJson && row.stateJson !== '{}'),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -77,18 +83,25 @@ async function sortBoardsByMru(ctx, userId, workspaceId, boards) {
     .order('desc')
     .collect();
 
-  const lastOpenedByBoard = new Map();
+  const activityByBoard = new Map();
   for (const act of activities) {
-    if (!lastOpenedByBoard.has(act.boardId)) {
-      lastOpenedByBoard.set(act.boardId, act.lastOpenedAt);
+    if (!activityByBoard.has(act.boardId)) {
+      activityByBoard.set(act.boardId, {
+        lastOpenedAt: act.lastOpenedAt,
+        lastActiveModule: act.lastActiveModule ?? null
+      });
     }
   }
 
   return boards
-    .map((row) => ({
-      row,
-      lastOpenedAt: lastOpenedByBoard.has(row.boardId) ? lastOpenedByBoard.get(row.boardId) : null
-    }))
+    .map((row) => {
+      const info = activityByBoard.get(row.boardId);
+      return {
+        row,
+        lastOpenedAt: info ? info.lastOpenedAt : null,
+        lastActiveModule: info ? info.lastActiveModule : null
+      };
+    })
     .sort((a, b) => {
       const aOpened = a.lastOpenedAt !== null;
       const bOpened = b.lastOpenedAt !== null;
@@ -125,7 +138,9 @@ export const getWorkspaceBoards = query({
     });
 
     const ordered = await sortBoardsByMru(ctx, userId, workspaceId, filtered);
-    return ordered.map(({ row, lastOpenedAt }) => present(row, lastOpenedAt));
+    return ordered.map(({ row, lastOpenedAt, lastActiveModule }) =>
+      present(row, lastOpenedAt, lastActiveModule)
+    );
   }
 });
 
@@ -153,7 +168,9 @@ export const list = query({
     });
 
     const ordered = await sortBoardsByMru(ctx, userId, workspaceId, filtered);
-    return ordered.map(({ row, lastOpenedAt }) => present(row, lastOpenedAt));
+    return ordered.map(({ row, lastOpenedAt, lastActiveModule }) =>
+      present(row, lastOpenedAt, lastActiveModule)
+    );
   }
 });
 
@@ -163,43 +180,52 @@ export const recordBoardAccess = mutation({
     userId: v.string(),
     workspaceId: v.optional(v.string()),
     boardId: v.string(),
+    activeModule: v.optional(v.string()),
     lastOpenedAt: v.optional(v.number())
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
     const workspaceId = (args.workspaceId || 'default').trim() || 'default';
     const lastOpenedAt = args.lastOpenedAt !== undefined ? Number(args.lastOpenedAt) : Date.now();
+    const cleanModule = args.activeModule ? String(args.activeModule).trim().toLowerCase() : undefined;
     const existing = await ctx.db
       .query('userBoardActivity')
       .withIndex('by_user_board', (q) => q.eq('userId', userId).eq('boardId', args.boardId))
       .first();
 
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      const nextModule = cleanModule || existing.lastActiveModule;
+      const patchFields = {
         workspaceId,
         lastOpenedAt
-      });
+      };
+      if (nextModule) patchFields.lastActiveModule = nextModule;
+      await ctx.db.patch(existing._id, patchFields);
       return {
         _id: existing._id,
         userId,
         workspaceId,
         boardId: args.boardId,
-        lastOpenedAt
+        lastOpenedAt,
+        lastActiveModule: nextModule ?? null
       };
     }
 
-    const _id = await ctx.db.insert('userBoardActivity', {
+    const doc = {
       userId,
       workspaceId,
       boardId: args.boardId,
       lastOpenedAt
-    });
+    };
+    if (cleanModule) doc.lastActiveModule = cleanModule;
+    const _id = await ctx.db.insert('userBoardActivity', doc);
     return {
       _id,
       userId,
       workspaceId,
       boardId: args.boardId,
-      lastOpenedAt
+      lastOpenedAt,
+      lastActiveModule: cleanModule ?? null
     };
   }
 });
@@ -214,7 +240,11 @@ export const getByBoardId = query({
       .first();
     // Someone else's board is indistinguishable from a missing one.
     if (!row || !owns(row, userId)) return null;
-    return present(row);
+    const act = await ctx.db
+      .query('userBoardActivity')
+      .withIndex('by_user_board', (q) => q.eq('userId', userId).eq('boardId', args.boardId))
+      .first();
+    return present(row, act ? act.lastOpenedAt : null, act ? act.lastActiveModule : null);
   }
 });
 

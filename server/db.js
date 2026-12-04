@@ -164,13 +164,15 @@ try { db.exec('ALTER TABLE boards ADD COLUMN version INTEGER NOT NULL DEFAULT 1'
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS user_board_activity (
-    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    workspace_id   TEXT    NOT NULL DEFAULT 'default',
-    board_id       TEXT    NOT NULL,
-    last_opened_at INTEGER NOT NULL,
+    user_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    workspace_id       TEXT    NOT NULL DEFAULT 'default',
+    board_id           TEXT    NOT NULL,
+    last_opened_at     INTEGER NOT NULL,
+    last_active_module TEXT,
     PRIMARY KEY (user_id, board_id)
   );
 `);
+try { db.exec('ALTER TABLE user_board_activity ADD COLUMN last_active_module TEXT'); } catch {}
 db.exec(
   'CREATE INDEX IF NOT EXISTS idx_user_board_activity_mru ON user_board_activity(user_id, workspace_id, last_opened_at DESC)'
 );
@@ -381,10 +383,15 @@ export async function hydrateUserBoardsFromConvex(userId, workspaceId = 'default
       WHERE boards.user_id = excluded.user_id
     `);
     const actStmt = db.prepare(`
-      INSERT INTO user_board_activity (user_id, workspace_id, board_id, last_opened_at)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO user_board_activity (user_id, workspace_id, board_id, last_opened_at, last_active_module)
+      VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(user_id, board_id) DO UPDATE SET
         workspace_id = CASE WHEN excluded.last_opened_at >= user_board_activity.last_opened_at THEN excluded.workspace_id ELSE user_board_activity.workspace_id END,
+        last_active_module = CASE
+          WHEN excluded.last_opened_at >= user_board_activity.last_opened_at AND excluded.last_active_module IS NOT NULL
+          THEN excluded.last_active_module
+          ELSE COALESCE(user_board_activity.last_active_module, excluded.last_active_module)
+        END,
         last_opened_at = MAX(user_board_activity.last_opened_at, excluded.last_opened_at)
     `);
     for (const rb of remoteBoards) {
@@ -402,7 +409,8 @@ export async function hydrateUserBoardsFromConvex(userId, workspaceId = 'default
         rb.updatedAt || Date.now()
       );
       if (rb.lastOpenedAt != null && Number.isFinite(Number(rb.lastOpenedAt))) {
-        actStmt.run(userId, wsId, publicBoardId(rb.id), Number(rb.lastOpenedAt));
+        const remoteMod = rb.lastActiveModule ? String(rb.lastActiveModule).trim().toLowerCase() : null;
+        actStmt.run(userId, wsId, publicBoardId(rb.id), Number(rb.lastOpenedAt), remoteMod || null);
       }
     }
   } catch (err) {
@@ -411,27 +419,34 @@ export async function hydrateUserBoardsFromConvex(userId, workspaceId = 'default
 }
 
 /**
- * Record per-user board access (MRU tracking) in local SQLite and mirror to Convex.
+ * Record per-user board access (MRU tracking + last active module/page) in local SQLite and mirror to Convex.
  */
-export function recordBoardAccess({ userId, workspaceId = 'default', boardId, lastOpenedAt = Date.now() } = {}) {
+export function recordBoardAccess({ userId, workspaceId = 'default', boardId, activeModule, lastOpenedAt = Date.now() } = {}) {
   if (userId == null) throw forbidden();
   const pubId = publicBoardId(String(boardId || '').trim());
   if (!pubId) return null;
   const wsId = String(workspaceId || 'default').trim() || 'default';
   const ts = Number(lastOpenedAt) || Date.now();
+  const cleanMod = activeModule ? String(activeModule).trim().toLowerCase() : null;
 
   db.prepare(`
-    INSERT INTO user_board_activity (user_id, workspace_id, board_id, last_opened_at)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO user_board_activity (user_id, workspace_id, board_id, last_opened_at, last_active_module)
+    VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(user_id, board_id) DO UPDATE SET
       workspace_id = excluded.workspace_id,
-      last_opened_at = excluded.last_opened_at
-  `).run(userId, wsId, pubId, ts);
+      last_opened_at = excluded.last_opened_at,
+      last_active_module = COALESCE(excluded.last_active_module, user_board_activity.last_active_module)
+  `).run(userId, wsId, pubId, ts, cleanMod);
+
+  const row = db.prepare(
+    'SELECT last_active_module FROM user_board_activity WHERE user_id = ? AND board_id = ? LIMIT 1'
+  ).get(userId, pubId);
+  const resolvedMod = (row && row.last_active_module) || cleanMod || null;
 
   const convexBoardId = USER_SCOPED_BOARD_IDS.has(pubId) ? scopeBoardId(pubId, userId) : pubId;
-  recordBoardAccessInConvex(userId, wsId, convexBoardId, ts).catch(() => {});
+  recordBoardAccessInConvex(userId, wsId, convexBoardId, ts, resolvedMod).catch(() => {});
 
-  return { userId, workspaceId: wsId, boardId: pubId, lastOpenedAt: ts };
+  return { userId, workspaceId: wsId, boardId: pubId, lastOpenedAt: ts, lastActiveModule: resolvedMod };
 }
 
 export async function hydrateBoardFromConvex(id, userId) {
@@ -515,15 +530,19 @@ export function listBoards({ query = '', starredOnly = false, userId, workspaceI
   const callerIsOwner = Boolean(callerRow && (callerRow.role === 'owner' || callerRow.role === 'admin'));
 
   const activityRows = db.prepare(`
-    SELECT board_id, last_opened_at
+    SELECT board_id, workspace_id, last_opened_at, last_active_module
       FROM user_board_activity
-     WHERE user_id = ? AND workspace_id = ?
+     WHERE user_id = ?
      ORDER BY last_opened_at DESC
-  `).all(userId, wsId);
+  `).all(userId);
   const lastOpenedByBoard = new Map();
+  const lastModuleByBoard = new Map();
   for (const act of activityRows) {
     const pub = publicBoardId(act.board_id);
-    if (!lastOpenedByBoard.has(pub)) {
+    if (act.last_active_module && !lastModuleByBoard.has(pub)) {
+      lastModuleByBoard.set(pub, String(act.last_active_module).trim().toLowerCase());
+    }
+    if ((act.workspace_id === wsId || wsId === 'default') && !lastOpenedByBoard.has(pub)) {
       lastOpenedByBoard.set(pub, Number(act.last_opened_at));
     }
   }
@@ -564,10 +583,16 @@ export function listBoards({ query = '', starredOnly = false, userId, workspaceI
       continue;
     }
     const state = parseStateJson(row.state_json);
-    const activeModule = state.activeModule || (state.workspaceMode === 'project-planning' ? 'project-planning' : '');
-    const enabledModules = Array.isArray(state.enabledModules) && state.enabledModules.length
-      ? state.enabledModules
-      : (activeModule ? [activeModule] : ['mindmap']);
+    const stateActiveModule = state.activeModule || (state.workspaceMode === 'project-planning' ? 'project-planning' : '');
+    const userLastModule = lastModuleByBoard.get(pubId) || '';
+    const activeModule = userLastModule || stateActiveModule;
+    const baseEnabled = Array.isArray(state.enabledModules) && state.enabledModules.length
+      ? state.enabledModules.slice()
+      : (stateActiveModule ? [stateActiveModule] : ['mindmap']);
+    if (activeModule && !baseEnabled.includes(activeModule)) {
+      baseEnabled.push(activeModule);
+    }
+    const enabledModules = baseEnabled;
     const permission = row.user_id === userId
       ? 'owner'
       : (callerIsOwner ? 'owner' : (row.board_perm || row.ws_perm || 'viewer'));
@@ -582,6 +607,7 @@ export function listBoards({ query = '', starredOnly = false, userId, workspaceI
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       lastOpenedAt,
+      lastActiveModule: activeModule,
       activeModule,
       enabledModules,
       hasSavedState: Boolean(row.state_json && row.state_json !== '{}'),
@@ -663,6 +689,7 @@ export function getBoardById(id, userId) {
   const access = resolveBoardAccess(id, userId);
   if (!access) return null;
   const row = access.row;
+  const pubId = publicBoardId(row.id);
   let state = null;
   try {
     state = row.state_json ? JSON.parse(row.state_json) : null;
@@ -670,13 +697,25 @@ export function getBoardById(id, userId) {
   } catch {
     state = null;
   }
+  const actRow = userId != null
+    ? db.prepare(
+        'SELECT last_opened_at, last_active_module FROM user_board_activity WHERE user_id = ? AND board_id = ? LIMIT 1'
+      ).get(userId, pubId)
+    : null;
+  const userLastModule = actRow && actRow.last_active_module ? String(actRow.last_active_module).trim().toLowerCase() : null;
+  const stateActiveMod = (state && state.activeModule) || null;
+  const lastActiveModule = userLastModule || stateActiveMod || null;
   return {
-    id: publicBoardId(row.id),
+    _id: pubId,
+    id: pubId,
     title: row.title,
     category: row.category,
     starred: Boolean(row.starred),
     version: row.version || 1,
     state,
+    lastOpenedAt: actRow ? Number(actRow.last_opened_at) : null,
+    lastActiveModule,
+    activeModule: lastActiveModule,
     permission: access.role,
     capabilities: capabilitiesForRole(access.role),
     isShared: row.user_id !== userId,

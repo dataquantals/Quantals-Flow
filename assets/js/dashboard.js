@@ -51,6 +51,28 @@
     return '/board/' + encodeURIComponent(String(boardId || ''));
   }
 
+  /* Open a board on the page the user last worked on (e.g. Leaf), else the canvas route. */
+  function boardOpenUrl(board) {
+    var id = board && (board._id || board.id);
+    if (!id) return '/app/';
+    var mod = board.lastActiveModule || board.activeModule || '';
+    if (mod === 'leaf') {
+      var mods = Array.isArray(board.enabledModules) ? board.enabledModules.slice() : [];
+      if (mods.indexOf('leaf') === -1) mods.push('leaf');
+      return '/dashboard/leaf/?board=' + encodeURIComponent(id) +
+        '&title=' + encodeURIComponent(board.title || 'Untitled Board') +
+        '&modules=' + encodeURIComponent(mods.join(','));
+    }
+    return boardRouteUrl(id);
+  }
+
+  function findBoardById(id) {
+    for (var i = 0; i < allBoards.length; i++) {
+      if ((allBoards[i]._id || allBoards[i].id) === id) return allBoards[i];
+    }
+    return null;
+  }
+
   var SPACE_ROUTE_MAP = {
     'all': '/dashboard/',
     'starred': '/dashboard/starred/',
@@ -247,7 +269,7 @@
       var safeId = escapeHtml(boardId);
       var starLabel = (b.starred ? 'Unstar ' : 'Star ') + safeTitle;
       var delLabel = 'Delete ' + safeTitle;
-      var boardHref = boardRouteUrl(boardId);
+      var boardHref = boardOpenUrl(b);
       var isMruEntry = idx === 0 && activeFilter === 'all' && !searchQuery;
       var perm = b.permission || 'owner';
       var canDel = perm === 'owner' || perm === 'admin' || b.canDelete === true;
@@ -787,9 +809,10 @@
       if (isMruCard) {
         if (allBoards.length > 0) {
           e.preventDefault();
-          var mruId = allBoards[0]._id || allBoards[0].id;
+          var mruBoard = allBoards[0];
+          var mruId = mruBoard._id || mruBoard.id;
           saveLastActiveBoardId(mruId, getWorkspaceId());
-          window.location.href = boardRouteUrl(mruId);
+          window.location.href = boardOpenUrl(mruBoard);
           return;
         }
         var cachedId = getLastActiveBoardId(getWorkspaceId());
@@ -803,7 +826,8 @@
       if (clickedBoardId) {
         e.preventDefault();
         saveLastActiveBoardId(clickedBoardId, getWorkspaceId());
-        window.location.href = boardRouteUrl(clickedBoardId);
+        var clickedBoard = findBoardById(clickedBoardId);
+        window.location.href = clickedBoard ? boardOpenUrl(clickedBoard) : boardRouteUrl(clickedBoardId);
       }
     });
   }

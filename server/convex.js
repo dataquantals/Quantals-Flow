@@ -187,19 +187,28 @@ export async function syncBoardToConvex(board, userId, convexBoardId) {
   }
 }
 
-export async function recordBoardAccessInConvex(userId, workspaceId, boardId, lastOpenedAt = Date.now()) {
+export async function recordBoardAccessInConvex(userId, workspaceId, boardId, lastOpenedAt = Date.now(), activeModule) {
   if (!userId || !boardId || config.isTest) return null;
   const uid = resolveConvexUserId(userId);
   const wsId = String(workspaceId || 'default').trim() || 'default';
   const rawId = String(boardId);
   const canonicalBoardId = rawId.includes('~') ? `${rawId.split('~')[0]}~${uid}` : rawId;
+  const cleanModule = activeModule ? String(activeModule).trim().toLowerCase() : undefined;
+  const baseArgs = {
+    userId: uid,
+    workspaceId: wsId,
+    boardId: canonicalBoardId,
+    lastOpenedAt: Number(lastOpenedAt) || Date.now()
+  };
   try {
-    return await convexMutation('boards:recordBoardAccess', {
-      userId: uid,
-      workspaceId: wsId,
-      boardId: canonicalBoardId,
-      lastOpenedAt: Number(lastOpenedAt) || Date.now()
-    });
+    if (cleanModule) {
+      const res = await convexMutation('boards:recordBoardAccess', {
+        ...baseArgs,
+        activeModule: cleanModule
+      });
+      if (res !== null) return res;
+    }
+    return await convexMutation('boards:recordBoardAccess', baseArgs);
   } catch (err) {
     console.error('[convex] recordBoardAccess failed:', err.message);
     return null;
@@ -237,10 +246,14 @@ export async function fetchBoardsFromConvex(userId, { workspaceId = 'default', q
           prevOpened != null && nextOpened != null
             ? Math.max(prevOpened, nextOpened)
             : (nextOpened != null ? nextOpened : prevOpened);
+        const bestModule =
+          nextOpened != null && (prevOpened == null || nextOpened >= prevOpened)
+            ? (b.lastActiveModule || b.activeModule || (prev && prev.lastActiveModule) || null)
+            : ((prev && prev.lastActiveModule) || b.lastActiveModule || b.activeModule || null);
         if (!prev || Number(b.updatedAt || 0) > Number(prev.updatedAt || 0)) {
-          merged.set(b.id, { ...b, lastOpenedAt: bestOpened });
-        } else if (bestOpened !== prevOpened) {
-          merged.set(b.id, { ...prev, lastOpenedAt: bestOpened });
+          merged.set(b.id, { ...b, lastOpenedAt: bestOpened, lastActiveModule: bestModule });
+        } else if (bestOpened !== prevOpened || bestModule !== prev.lastActiveModule) {
+          merged.set(b.id, { ...prev, lastOpenedAt: bestOpened, lastActiveModule: bestModule });
         }
       }
     }

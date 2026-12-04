@@ -132,6 +132,27 @@ test('per-user MRU board activity orders dashboard boards and serves /board/:id'
   const idsOtherWs = listOtherWs.boards.filter((b) => [b1.id, b2.id, b3.id].includes(b.id)).map((b) => b.id);
   assert.deepEqual(idsOtherWs, [b3.id, b2.id, b1.id]);
 
+  // Last used page (Leaf) is remembered per user and surfaced on the dashboard list
+  const leafAcc = await fetch(`${base}/api/boards/${encodeURIComponent(b2.id)}/access`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', cookie: cookieA },
+    body: JSON.stringify({ activeModule: 'leaf' })
+  });
+  assert.equal(leafAcc.status, 200);
+  assert.equal((await leafAcc.json()).lastActiveModule, 'leaf');
+
+  // A later open without a module keeps Leaf
+  await fetch(`${base}/api/boards/${encodeURIComponent(b2.id)}/access`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', cookie: cookieA },
+    body: JSON.stringify({})
+  });
+  const listLeaf = await (await fetch(`${base}/api/boards`, { headers: { cookie: cookieA } })).json();
+  assert.equal(listLeaf.boards[0].id, b2.id);
+  assert.equal(listLeaf.boards[0].lastActiveModule, 'leaf');
+  const one = await (await fetch(`${base}/api/boards/${encodeURIComponent(b2.id)}`, { headers: { cookie: cookieA } })).json();
+  assert.equal(one.board.lastActiveModule, 'leaf');
+
   // /board/:id serves the canvas app shell
   const boardPageRes = await fetch(`${base}/board/${encodeURIComponent(b1.id)}`, {
     headers: { cookie: cookieA }

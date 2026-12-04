@@ -97,7 +97,8 @@ export default defineSchema({
     userId: v.string(),
     workspaceId: v.string(),
     boardId: v.string(),
-    lastOpenedAt: v.number()
+    lastOpenedAt: v.number(),
+    lastActiveModule: v.optional(v.string())
   })
     .index('by_user_workspace_lastOpened', ['userId', 'workspaceId', 'lastOpenedAt'])
     .index('by_user_board', ['userId', 'boardId']),
