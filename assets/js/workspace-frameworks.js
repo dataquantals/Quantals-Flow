@@ -613,32 +613,74 @@
     return null;
   };
 
-  // Merge imported EdrawMax Mind Map / Concept Map / Bubble Diagram templates
-  if (Array.isArray(window.QFEdrawMindMapTemplates) && window.QFEdrawMindMapTemplates.length) {
+  // Merge imported EdrawMax Mind Map / Concept Map / Bubble Diagram templates (idempotent so lazy loads work too)
+  function syncEdrawTemplates() {
+    if (!Array.isArray(window.QFEdrawMindMapTemplates) || !window.QFEdrawMindMapTemplates.length) return;
     var mmFw = null;
     for (var fi = 0; fi < window.WorkspaceFrameworks.length; fi += 1) {
       if (window.WorkspaceFrameworks[fi].id === 'mindmap') { mmFw = window.WorkspaceFrameworks[fi]; break; }
     }
-    if (mmFw && Array.isArray(mmFw.templates)) {
-      window.QFEdrawMindMapTemplates.forEach(function (tpl) {
-        if (!tpl || !tpl.id) return;
-        var safeAlt = String(tpl.label || 'Mind Map Template').replace(/"/g, '&quot;');
-        mmFw.templates.push({
-          id: tpl.id,
-          label: tpl.label,
-          tag: tpl.tag || 'Mind Map',
-          defaultTitle: tpl.defaultTitle || tpl.label,
-          blurb: tpl.blurb || '',
-          structure: tpl.structure || '',
-          previewSvg: tpl.previewImg
-            ? '<img src="' + tpl.previewImg + '" alt="' + safeAlt + '" loading="lazy" style="width:100%;height:74px;object-fit:contain;background:#ffffff;display:block;" />'
-            : ''
-        });
-      });
-    }
+    if (!mmFw || !Array.isArray(mmFw.templates)) return;
+    var existingIds = {};
+    mmFw.templates.forEach(function (t) { if (t && t.id) existingIds[t.id] = true; });
+    window.QFEdrawMindMapTemplates.forEach(function (tpl) {
+      if (!tpl || !tpl.id || existingIds[tpl.id]) return;
+      existingIds[tpl.id] = true;
+      var nodeCount = Array.isArray(tpl.nodes) ? tpl.nodes.length : 0;
+      var edgeCount = Array.isArray(tpl.connectors) ? tpl.connectors.length : 0;
+      var entry = {
+        id: tpl.id,
+        label: tpl.label,
+        tag: tpl.tag || 'Mind Map',
+        defaultTitle: tpl.defaultTitle || tpl.label,
+        blurb: tpl.blurb || ('Structured mind map template with ' + nodeCount + ' nodes and ' + edgeCount + ' connections.'),
+        structure: nodeCount + ' Nodes \u2022 ' + edgeCount + ' Connections',
+        nodes: tpl.nodes || [],
+        connectors: tpl.connectors || [],
+        width: tpl.width,
+        height: tpl.height,
+        previewSvg: ''
+      };
+      if (window.QFTemplateBlueprints && typeof window.QFTemplateBlueprints.renderCanvasGraphPreviewSvg === 'function') {
+        try {
+          entry.previewSvg = window.QFTemplateBlueprints.renderCanvasGraphPreviewSvg({
+            items: (tpl.nodes || []).map(function (n) {
+              return {
+                id: n.id,
+                type: 'shape',
+                x: Number(n.x) || 0,
+                y: Number(n.y) || 0,
+                w: Number(n.w) || 150,
+                h: Number(n.h) || (n.isRoot ? 56 : 44),
+                color: n.color || 'blue',
+                shapeType: n.shapeType || 'round',
+                isRoot: Boolean(n.isRoot),
+                text: n.text || ''
+              };
+            }),
+            connectors: tpl.connectors || []
+          }, { width: 200, height: 74 });
+        } catch (e) {}
+      }
+      mmFw.templates.push(entry);
+    });
   }
+  syncEdrawTemplates();
+  window.WorkspaceFrameworks.syncEdrawTemplates = syncEdrawTemplates;
+
+  window.WorkspaceFrameworks.findTemplateExact = function (frameworkId, templateId) {
+    syncEdrawTemplates();
+    if (!templateId) return null;
+    var fw = window.WorkspaceFrameworks.byId(frameworkId);
+    if (!fw || !Array.isArray(fw.templates)) return null;
+    for (var i = 0; i < fw.templates.length; i++) {
+      if (fw.templates[i].id === templateId) return fw.templates[i];
+    }
+    return null;
+  };
 
   window.WorkspaceFrameworks.findTemplate = function (frameworkId, templateId) {
+    syncEdrawTemplates();
     var fw = window.WorkspaceFrameworks.byId(frameworkId);
     if (!fw || !Array.isArray(fw.templates)) return null;
     for (var i = 0; i < fw.templates.length; i++) {
@@ -706,8 +748,10 @@
             x: sx + (Number(node.x) || 0),
             y: sy + (Number(node.y) || 0),
             w: Number(node.w) || 150,
+            h: Number(node.h) || (node.isRoot ? 56 : 44),
             color: node.color || 'blue',
             shapeType: node.shapeType || 'round',
+            isRoot: Boolean(node.isRoot),
             text: node.isRoot ? ('<strong>' + node.text + '</strong>') : node.text,
             votes: 0
           });
@@ -1183,5 +1227,87 @@
       connectors: connectors,
       plan: plan
     };
+  };
+
+  /* ---------- Single Source of Truth: Canonical Template Graph, Stats & Live Preview ---------- */
+  var canonicalPreviewCache = {};
+
+  window.WorkspaceFrameworks.getCanonicalTemplate = function (frameworkId, templateId, projectTitle, projectDesc) {
+    syncEdrawTemplates();
+    var fwId = String(frameworkId || 'whiteboard').toLowerCase();
+    var exactTpl = window.WorkspaceFrameworks.findTemplateExact(fwId, templateId);
+    var resolvedId = exactTpl ? exactTpl.id : (templateId || (window.WorkspaceFrameworks.findTemplate(fwId, '') || {}).id || '');
+    var useDefaultTitle = !projectTitle && !projectDesc;
+    var cacheKey = useDefaultTitle ? (fwId + '::' + resolvedId) : '';
+
+    if (cacheKey && canonicalPreviewCache[cacheKey]) {
+      return canonicalPreviewCache[cacheKey];
+    }
+
+    var title = projectTitle || (exactTpl && (exactTpl.defaultTitle || exactTpl.label)) || (resolvedId ? resolvedId.replace(/-/g, ' ') : 'Workspace');
+    var built = null;
+    if (!exactTpl && resolvedId && window.QFTemplateBlueprints && typeof window.QFTemplateBlueprints.buildWorkspaceBundle === 'function') {
+      var bpBundle = window.QFTemplateBlueprints.buildWorkspaceBundle({
+        id: resolvedId,
+        title: title,
+        desc: projectDesc || '',
+        module: fwId
+      });
+      built = {
+        items: bpBundle.items,
+        connectors: bpBundle.connectors,
+        whiteboardState: bpBundle.whiteboardState,
+        plan: bpBundle.plan
+      };
+    } else {
+      built = window.WorkspaceFrameworks.buildInitialWorkspace(fwId, resolvedId, title, projectDesc || '');
+    }
+    var items = Array.isArray(built && built.items) ? built.items : [];
+    var connectors = Array.isArray(built && built.connectors) ? built.connectors : [];
+    var stats = (window.QFTemplateBlueprints && typeof window.QFTemplateBlueprints.computeGraphStats === 'function')
+      ? window.QFTemplateBlueprints.computeGraphStats(built)
+      : {
+          nodes: items.filter(function (it) { return it && it.type !== 'frame' && it.type !== 'text'; }).length,
+          edges: connectors.length,
+          frames: items.filter(function (it) { return it && it.type === 'frame'; }).length,
+          badge: items.filter(function (it) { return it && it.type !== 'frame' && it.type !== 'text'; }).length + ' Nodes \u2022 ' + connectors.length + ' Connections'
+        };
+
+    var canonical = {
+      id: resolvedId,
+      frameworkId: fwId,
+      items: items,
+      connectors: connectors,
+      whiteboardState: built && built.whiteboardState ? built.whiteboardState : null,
+      plan: built && built.plan ? built.plan : null,
+      nodes: items.filter(function (it) { return it && it.type !== 'frame' && it.type !== 'text'; }),
+      edges: connectors,
+      stats: stats
+    };
+
+    if (cacheKey) canonicalPreviewCache[cacheKey] = canonical;
+    return canonical;
+  };
+
+  window.WorkspaceFrameworks.renderTemplatePreview = function (frameworkId, tpl, opts) {
+    if (!tpl || !tpl.id) return (tpl && tpl.previewSvg) || '';
+    try {
+      var canonical = window.WorkspaceFrameworks.getCanonicalTemplate(frameworkId, tpl.id);
+      if (window.QFTemplateBlueprints && typeof window.QFTemplateBlueprints.renderCanvasGraphPreviewSvg === 'function') {
+        var svg = window.QFTemplateBlueprints.renderCanvasGraphPreviewSvg(canonical, opts || { width: 200, height: 74 });
+        if (svg) return svg;
+      }
+    } catch (e) {}
+    return tpl.previewSvg || '';
+  };
+
+  window.WorkspaceFrameworks.getTemplateBadge = function (frameworkId, tpl) {
+    if (!tpl || !tpl.id) return (tpl && tpl.structure) || '';
+    try {
+      var canonical = window.WorkspaceFrameworks.getCanonicalTemplate(frameworkId, tpl.id);
+      return (canonical && canonical.stats && canonical.stats.badge) || tpl.structure || '';
+    } catch (e) {
+      return tpl.structure || '';
+    }
   };
 })();

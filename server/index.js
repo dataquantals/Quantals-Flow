@@ -198,6 +198,23 @@ export async function handleApi(req, res) {
     if (req.method === 'DELETE') return api.removeBoardMemberApi(req, res, boardId, memberId);
   }
 
+  const boardVersionRestoreMatch = pathname.match(/^\/api\/boards\/([^/]+)\/versions\/([^/]+)\/restore$/);
+  if (boardVersionRestoreMatch && req.method === 'POST') {
+    return api.restoreBoardVersionApi(
+      req,
+      res,
+      decodeURIComponent(boardVersionRestoreMatch[1]),
+      decodeURIComponent(boardVersionRestoreMatch[2])
+    );
+  }
+
+  const boardVersionsMatch = pathname.match(/^\/api\/boards\/([^/]+)\/versions$/);
+  if (boardVersionsMatch) {
+    const boardId = decodeURIComponent(boardVersionsMatch[1]);
+    if (req.method === 'GET') return api.listBoardVersionsApi(req, res, boardId);
+    if (req.method === 'POST') return api.createBoardVersionApi(req, res, boardId);
+  }
+
   const boardModulesMatch = pathname.match(/^\/api\/boards\/([^/]+)\/modules$/);
   if (boardModulesMatch && req.method === 'POST') {
     return api.updateBoardModulesApi(req, res, decodeURIComponent(boardModulesMatch[1]));
@@ -210,6 +227,7 @@ export async function handleApi(req, res) {
     if (sub === 'members' && req.method === 'GET') return api.listBoardMembersApi(req, res, boardId);
     if (sub === 'invitations' && req.method === 'POST') return api.inviteBoardMembersApi(req, res, boardId);
     if (sub === 'access' && req.method === 'GET') return api.getBoardAccessApi(req, res, boardId);
+    if (sub === 'access' && req.method === 'POST') return api.recordBoardAccessApi(req, res, boardId);
   }
 
   const boardMatch = pathname.match(/^\/api\/boards\/([^/]+)$/);

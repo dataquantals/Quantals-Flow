@@ -149,9 +149,17 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ state: state })
       })
-        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
         .then(function () { setSyncLabel('Organisational Brain Synced'); })
-        .catch(function () { setSyncLabel('Saved Locally'); });
+        .catch(function (err) {
+          setSyncLabel('Sync failed — saved locally');
+          if (typeof showToast === 'function') {
+            showToast('Could not sync Knowledge Hub to cloud (' + (err && err.message ? err.message : 'network error') + ').');
+          }
+        });
     }, 500);
   }
 
@@ -281,12 +289,28 @@
     return added;
   }
 
+  function createEmptyKnowledgeState() {
+    return {
+      objects: [],
+      projects: [],
+      decisions: [],
+      meetings: [],
+      wiki: [],
+      courses: [],
+      playbooks: [],
+      workflows: [],
+      people: [],
+      metrics: {}
+    };
+  }
+
   function loadInitialData() {
     var cached = null;
     try {
       cached = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     } catch (e) {}
-    state = (cached && Array.isArray(cached.objects)) ? cached : window.QFKnowledgeSeed.createInitialState();
+    state = (cached && Array.isArray(cached.objects)) ? cached : createEmptyKnowledgeState();
+    setSyncLabel('Loading Organisational Brain…');
     renderAll();
 
     fetch('/api/auth/me', { credentials: 'same-origin' })
@@ -1870,23 +1894,57 @@
       }
 
       if (t.closest('#km-btn-ai-course')) {
-        var newCourse = {
-          id: 'CRS-' + (state.courses.length + 1),
-          title: 'AI-Generated: Customer Support Escalation & SLA Certification',
-          category: 'AI Training Course',
-          duration: '20 mins',
-          modules: 3,
-          enrolled: 1,
-          completion: 0,
-          certification: 'Certified Support Triage Specialist',
-          sourceKnowledge: 'KO-RES-01 + KO-WFL-01 + SOP-029',
-          quiz: [{ q: 'What is the maximum escalation window for Airtel Money pending disputes?', options: ['15 minutes', '24 hours', '3 days'], answer: 0 }]
-        };
-        state.courses.unshift(newCourse);
-        persistState();
-        renderAll();
-        switchTab('learning', 'courses');
-        showToast('AI generated a new training course from your Support & SOP knowledge.');
+        var courseBtn = t.closest('#km-btn-ai-course');
+        if (courseBtn.disabled) return;
+        var origText = courseBtn.textContent;
+        courseBtn.disabled = true;
+        courseBtn.textContent = 'Generating Course…';
+        var titles = (state.objects || []).slice(0, 8).map(function (o) { return o.title; }).filter(Boolean);
+        var promptText = titles.length
+          ? 'Create a concise 3-module internal training course JSON with keys title, category, duration, certification, and quiz (array of {q, options, answer}) based on these workspace knowledge items: ' + titles.join(', ')
+          : 'Create a concise 3-module Workspace Onboarding & Knowledge Management training course JSON with keys title, category, duration, certification, and quiz (array of {q, options, answer}).';
+        fetch('/api/ai/generate', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: promptText, mode: 'knowledge-course' })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error('AI service returned HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            var raw = (data && (data.text || data.output || data.content)) || '';
+            var parsed = null;
+            try {
+              var m = raw.match(/\{[\s\S]*\}/);
+              if (m) parsed = JSON.parse(m[0]);
+            } catch (e) {}
+            var newCourse = {
+              id: 'CRS-' + (state.courses.length + 1),
+              title: (parsed && parsed.title) || ('Training Course: ' + (titles[0] || 'Workspace Knowledge')),
+              category: (parsed && parsed.category) || 'AI Training Course',
+              duration: (parsed && parsed.duration) || '20 mins',
+              modules: (parsed && Number(parsed.modules)) || 3,
+              enrolled: 1,
+              completion: 0,
+              certification: (parsed && parsed.certification) || 'Workspace Certified',
+              sourceKnowledge: titles.slice(0, 3).join(' + ') || 'Organisational Knowledge',
+              quiz: (parsed && Array.isArray(parsed.quiz) && parsed.quiz.length) ? parsed.quiz : []
+            };
+            state.courses.unshift(newCourse);
+            persistState();
+            renderAll();
+            switchTab('learning', 'courses');
+            showToast('AI generated a new training course from your workspace knowledge.');
+          })
+          .catch(function (err) {
+            showToast('Could not generate AI course: ' + (err && err.message ? err.message : 'AI provider unavailable'));
+          })
+          .finally(function () {
+            courseBtn.disabled = false;
+            courseBtn.textContent = origText;
+          });
         return;
       }
 

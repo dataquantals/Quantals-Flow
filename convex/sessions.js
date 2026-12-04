@@ -1,4 +1,4 @@
-import { query, mutation } from './_generated/server.js';
+import { query, mutation, internalMutation } from './_generated/server.js';
 import { v } from 'convex/values';
 import { assertServer } from './authHelpers';
 
@@ -103,5 +103,21 @@ export const removeByUserId = mutation({
       await ctx.db.delete(s._id);
     }
     return sessions.length;
+  }
+});
+
+/** Scheduled cleanup of expired session rows using the `by_expires` index. */
+export const purgeExpired = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const expired = await ctx.db
+      .query('sessions')
+      .withIndex('by_expires', (q) => q.lte('expiresAt', now))
+      .take(500);
+    for (const s of expired) {
+      await ctx.db.delete(s._id);
+    }
+    return { purged: expired.length };
   }
 });

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
 import {
   syncBoardToConvex,
+  recordBoardAccessInConvex,
   fetchBoardsFromConvex,
   fetchBoardFromConvex,
   deleteBoardFromConvex,
@@ -37,6 +38,8 @@ import {
   clearCompletedTodosInConvex,
   reorderTodosInConvex,
   saveTodoSettingsInConvex,
+  listBoardVersionsFromConvex,
+  createBoardVersionInConvex,
   registerConvexUserResolver
 } from './convex.js';
 
@@ -158,6 +161,19 @@ db.exec(`
 
 db.exec('CREATE INDEX IF NOT EXISTS idx_boards_updated ON boards(updated_at DESC)');
 try { db.exec('ALTER TABLE boards ADD COLUMN version INTEGER NOT NULL DEFAULT 1'); } catch {}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_board_activity (
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    workspace_id   TEXT    NOT NULL DEFAULT 'default',
+    board_id       TEXT    NOT NULL,
+    last_opened_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, board_id)
+  );
+`);
+db.exec(
+  'CREATE INDEX IF NOT EXISTS idx_user_board_activity_mru ON user_board_activity(user_id, workspace_id, last_opened_at DESC)'
+);
 
 /**
  * Project Planning plans.
@@ -338,10 +354,11 @@ function ensureUserBlankBoard(userId) {
  * Hydrate a user's boards from Convex into local SQLite when running on a
  * cold serverless instance.
  */
-export async function hydrateUserBoardsFromConvex(userId) {
+export async function hydrateUserBoardsFromConvex(userId, workspaceId = 'default') {
   if (userId == null || config.isTest) return;
+  const wsId = String(workspaceId || 'default').trim() || 'default';
   try {
-    const remoteBoards = await fetchBoardsFromConvex(userId);
+    const remoteBoards = await fetchBoardsFromConvex(userId, { workspaceId: wsId });
     if (!Array.isArray(remoteBoards)) return;
     const stmt = db.prepare(`
       INSERT INTO boards (id, user_id, title, category, starred, state_json, version, created_at, updated_at)
@@ -363,6 +380,13 @@ export async function hydrateUserBoardsFromConvex(userId) {
         updated_at = MAX(boards.updated_at, excluded.updated_at)
       WHERE boards.user_id = excluded.user_id
     `);
+    const actStmt = db.prepare(`
+      INSERT INTO user_board_activity (user_id, workspace_id, board_id, last_opened_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id, board_id) DO UPDATE SET
+        workspace_id = CASE WHEN excluded.last_opened_at >= user_board_activity.last_opened_at THEN excluded.workspace_id ELSE user_board_activity.workspace_id END,
+        last_opened_at = MAX(user_board_activity.last_opened_at, excluded.last_opened_at)
+    `);
     for (const rb of remoteBoards) {
       if (!rb || !rb.id) continue;
       const internalId = rb.id.includes('~') ? rb.id : scopeBoardId(rb.id, userId);
@@ -377,10 +401,37 @@ export async function hydrateUserBoardsFromConvex(userId) {
         rb.createdAt || Date.now(),
         rb.updatedAt || Date.now()
       );
+      if (rb.lastOpenedAt != null && Number.isFinite(Number(rb.lastOpenedAt))) {
+        actStmt.run(userId, wsId, publicBoardId(rb.id), Number(rb.lastOpenedAt));
+      }
     }
   } catch (err) {
     console.warn('[db] convex board list hydration failed:', err.message);
   }
+}
+
+/**
+ * Record per-user board access (MRU tracking) in local SQLite and mirror to Convex.
+ */
+export function recordBoardAccess({ userId, workspaceId = 'default', boardId, lastOpenedAt = Date.now() } = {}) {
+  if (userId == null) throw forbidden();
+  const pubId = publicBoardId(String(boardId || '').trim());
+  if (!pubId) return null;
+  const wsId = String(workspaceId || 'default').trim() || 'default';
+  const ts = Number(lastOpenedAt) || Date.now();
+
+  db.prepare(`
+    INSERT INTO user_board_activity (user_id, workspace_id, board_id, last_opened_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, board_id) DO UPDATE SET
+      workspace_id = excluded.workspace_id,
+      last_opened_at = excluded.last_opened_at
+  `).run(userId, wsId, pubId, ts);
+
+  const convexBoardId = USER_SCOPED_BOARD_IDS.has(pubId) ? scopeBoardId(pubId, userId) : pubId;
+  recordBoardAccessInConvex(userId, wsId, convexBoardId, ts).catch(() => {});
+
+  return { userId, workspaceId: wsId, boardId: pubId, lastOpenedAt: ts };
 }
 
 export async function hydrateBoardFromConvex(id, userId) {
@@ -455,12 +506,27 @@ export async function hydrateBoardFromConvex(id, userId) {
   `).run(owner.id);
 })();
 
-/** The caller's own boards plus any boards shared with them via board_members or workspace_members. */
-export function listBoards({ query = '', starredOnly = false, userId } = {}) {
+/** The caller's own boards plus any boards shared with them via board_members or workspace_members, ordered by per-user MRU (lastOpenedAt desc) then updatedAt desc. */
+export function listBoards({ query = '', starredOnly = false, userId, workspaceId = 'default' } = {}) {
   if (userId == null) throw forbidden();
   ensureUserBlankBoard(userId);
+  const wsId = String(workspaceId || 'default').trim() || 'default';
   const callerRow = db.prepare('SELECT role FROM users WHERE id = ?').get(userId);
   const callerIsOwner = Boolean(callerRow && (callerRow.role === 'owner' || callerRow.role === 'admin'));
+
+  const activityRows = db.prepare(`
+    SELECT board_id, last_opened_at
+      FROM user_board_activity
+     WHERE user_id = ? AND workspace_id = ?
+     ORDER BY last_opened_at DESC
+  `).all(userId, wsId);
+  const lastOpenedByBoard = new Map();
+  for (const act of activityRows) {
+    const pub = publicBoardId(act.board_id);
+    if (!lastOpenedByBoard.has(pub)) {
+      lastOpenedByBoard.set(pub, Number(act.last_opened_at));
+    }
+  }
 
   let sql = `
     SELECT b.id, b.user_id, b.title, b.category, b.starred, b.state_json, b.created_at, b.updated_at,
@@ -492,8 +558,9 @@ export function listBoards({ query = '', starredOnly = false, userId } = {}) {
   for (const row of db.prepare(sql).all(...params)) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
+    const pubId = publicBoardId(row.id);
     // Do not expose another user's private blank workspace template copy via workspace_members
-    if (row.user_id !== userId && USER_SCOPED_BOARD_IDS.has(publicBoardId(row.id)) && !row.board_perm) {
+    if (row.user_id !== userId && USER_SCOPED_BOARD_IDS.has(pubId) && !row.board_perm) {
       continue;
     }
     const state = parseStateJson(row.state_json);
@@ -505,13 +572,16 @@ export function listBoards({ query = '', starredOnly = false, userId } = {}) {
       ? 'owner'
       : (callerIsOwner ? 'owner' : (row.board_perm || row.ws_perm || 'viewer'));
     const caps = capabilitiesForRole(permission);
+    const lastOpenedAt = lastOpenedByBoard.has(pubId) ? lastOpenedByBoard.get(pubId) : null;
     results.push({
-      id: publicBoardId(row.id),
+      _id: pubId,
+      id: pubId,
       title: row.title,
       category: row.category,
       starred: Boolean(row.starred),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      lastOpenedAt,
       activeModule,
       enabledModules,
       hasSavedState: Boolean(row.state_json && row.state_json !== '{}'),
@@ -522,6 +592,18 @@ export function listBoards({ query = '', starredOnly = false, userId } = {}) {
       ownerEmail: row.owner_email || ''
     });
   }
+
+  results.sort((a, b) => {
+    const aOpened = a.lastOpenedAt !== null;
+    const bOpened = b.lastOpenedAt !== null;
+    if (aOpened && bOpened) {
+      if (b.lastOpenedAt !== a.lastOpenedAt) return b.lastOpenedAt - a.lastOpenedAt;
+    } else if (aOpened !== bOpened) {
+      return aOpened ? -1 : 1;
+    }
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+
   return results;
 }
 
@@ -3644,4 +3726,122 @@ export function listBoardPresence(internalBoardId) {
     }
   }
   return active;
+}
+
+/* ---------- Board Version Checkpoints (`board_versions` + Convex `boardVersions`) ---------- */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS board_versions (
+    version_id    TEXT    PRIMARY KEY,
+    board_id      TEXT    NOT NULL,
+    user_id       INTEGER NOT NULL,
+    label         TEXT    NOT NULL,
+    snapshot_data TEXT    NOT NULL,
+    created_by    TEXT    NOT NULL,
+    created_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_board_versions_board ON board_versions(board_id, created_at DESC);
+`);
+
+function formatDefaultCheckpointLabel(ts) {
+  const d = new Date(ts || Date.now());
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+}
+
+function presentBoardVersionRow(row) {
+  if (!row) return null;
+  return {
+    id: row.version_id || row.id,
+    boardId: row.board_id || row.boardId,
+    label: row.label,
+    snapshotData: row.snapshot_data || row.snapshotData || '{}',
+    createdBy: row.created_by || row.createdBy || '',
+    createdAt: Number(row.created_at || row.createdAt || Date.now())
+  };
+}
+
+export async function listBoardVersions(userId, boardId) {
+  const bid = String(boardId || '').trim();
+  if (!bid) return [];
+  const localRows = db
+    .prepare('SELECT * FROM board_versions WHERE board_id = ? ORDER BY created_at DESC LIMIT 100')
+    .all(bid)
+    .map(presentBoardVersionRow);
+
+  const byId = new Map();
+  for (const r of localRows) byId.set(r.id, r);
+
+  try {
+    const remote = await listBoardVersionsFromConvex(userId, bid);
+    if (Array.isArray(remote)) {
+      for (const r of remote) {
+        if (!r || !r.id) continue;
+        if (!byId.has(r.id)) {
+          byId.set(r.id, presentBoardVersionRow(r));
+          try {
+            db.prepare(`
+              INSERT OR IGNORE INTO board_versions
+                (version_id, board_id, user_id, label, snapshot_data, created_by, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              String(r.id),
+              bid,
+              Number(userId) || 0,
+              String(r.label || ''),
+              String(r.snapshotData || '{}'),
+              String(r.createdBy || ''),
+              Number(r.createdAt || Date.now())
+            );
+          } catch {}
+        }
+      }
+    }
+  } catch {}
+
+  return Array.from(byId.values())
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 100);
+}
+
+export function getBoardVersion(boardId, versionId) {
+  const row = db
+    .prepare('SELECT * FROM board_versions WHERE board_id = ? AND version_id = ?')
+    .get(String(boardId || ''), String(versionId || ''));
+  return presentBoardVersionRow(row);
+}
+
+export async function createBoardVersion(userId, boardId, { label, snapshotData, createdBy } = {}) {
+  const bid = String(boardId || '').trim();
+  const now = Date.now();
+  const cleanLabel = String(label || '').trim().slice(0, 120) || formatDefaultCheckpointLabel(now);
+  const serialized = typeof snapshotData === 'string'
+    ? snapshotData
+    : JSON.stringify(snapshotData && typeof snapshotData === 'object' ? snapshotData : {});
+  const versionId = 'ver_' + crypto.randomBytes(6).toString('hex') + '_' + now.toString(36);
+  const author = String(createdBy || 'Workspace Member').trim().slice(0, 120);
+
+  db.prepare(`
+    INSERT INTO board_versions
+      (version_id, board_id, user_id, label, snapshot_data, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(versionId, bid, Number(userId) || 0, cleanLabel, serialized, author, now);
+
+  const version = {
+    id: versionId,
+    boardId: bid,
+    label: cleanLabel,
+    snapshotData: serialized,
+    createdBy: author,
+    createdAt: now
+  };
+
+  try {
+    await createBoardVersionInConvex(userId, version);
+  } catch {}
+
+  return version;
 }

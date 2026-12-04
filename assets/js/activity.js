@@ -296,7 +296,12 @@
         return r.json();
       })
       .then(function (data) {
-        if (!data || !data.ok) return;
+        if (!data || !data.ok) {
+          state.items = [];
+          state.total = 0;
+          renderTable();
+          return;
+        }
         state.items = data.items || [];
         state.total = data.total || 0;
         state.page = data.page || 1;

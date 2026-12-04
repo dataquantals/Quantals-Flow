@@ -586,6 +586,11 @@ export function updatePeopleWorkspaceState({ orgId, actor, patch }) {
   const mem = db.prepare('SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ?').get(orgId, actor.id);
   if (!mem) { const e = new Error('Forbidden.'); e.status = 403; throw e; }
   const perms = getOrgPermissions(mem.role);
+  if (!perms.canEditContent && !perms.canManagePeople && !perms.canConfigureOrg) {
+    const e = new Error('Viewers and Guests cannot modify organisation workspace state.');
+    e.status = 403;
+    throw e;
+  }
   const cur = db.prepare('SELECT * FROM organizations WHERE id = ?').get(orgId);
   if (!cur) { const e = new Error('Organisation not found.'); e.status = 404; throw e; }
 

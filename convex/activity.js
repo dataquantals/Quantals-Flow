@@ -52,7 +52,17 @@ export const list = query({
   handler: async (ctx, args) => {
     const userId = requireUser(args);
     const max = Math.max(1, Math.min(200, Number(args.limit) || 100));
+    let allowGlobal = false;
     if (args.isAdmin) {
+      const userRow = await ctx.db
+        .query('users')
+        .filter((q) =>
+          q.or(q.eq(q.field('_id'), userId), q.eq(q.field('externalId'), userId))
+        )
+        .first();
+      allowGlobal = String(userRow?.role || '').toLowerCase() === 'admin';
+    }
+    if (allowGlobal) {
       return await ctx.db
         .query('activityLogs')
         .withIndex('by_created')

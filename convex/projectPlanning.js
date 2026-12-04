@@ -205,6 +205,14 @@ export const save = mutation({
 
     // A plan that already belongs to someone else can never be overwritten.
     if (existing && !owns(existing, userId)) throw new ConvexError('Forbidden');
+    // When creating a new plan for an existing board, verify the caller owns the parent board.
+    if (!existing) {
+      const parentBoard = await ctx.db
+        .query('boards')
+        .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+        .first();
+      if (parentBoard && !owns(parentBoard, userId)) throw new ConvexError('Forbidden');
+    }
 
     // Reject out-of-order / stale writes so an older, slower save can never
     // overwrite a newer plan snapshot or prune newly added tasks/phases.
@@ -240,14 +248,14 @@ export const save = mutation({
       boardId: args.boardId,
       userId,
       projectName: args.projectName,
-      projectCode: cleanup(args.projectCode),
-      activeSprint: cleanup(args.activeSprint),
-      baseBudget: typeof args.baseBudget === 'number' ? args.baseBudget : 0,
-      currency: cleanup(args.currency),
-      owner: cleanup(args.owner),
-      status: cleanup(args.status),
-      startDate: cleanup(args.startDate),
-      endDate: cleanup(args.endDate),
+      projectCode: args.projectCode !== undefined ? cleanup(args.projectCode) : existing?.projectCode,
+      activeSprint: args.activeSprint !== undefined ? cleanup(args.activeSprint) : existing?.activeSprint,
+      baseBudget: typeof args.baseBudget === 'number' ? args.baseBudget : (existing?.baseBudget ?? 0),
+      currency: args.currency !== undefined ? cleanup(args.currency) : existing?.currency,
+      owner: args.owner !== undefined ? cleanup(args.owner) : existing?.owner,
+      status: args.status !== undefined ? cleanup(args.status) : existing?.status,
+      startDate: args.startDate !== undefined ? cleanup(args.startDate) : existing?.startDate,
+      endDate: args.endDate !== undefined ? cleanup(args.endDate) : existing?.endDate,
       stateVersion: nextVersion,
       snapshotJson: args.snapshotJson,
       ...counts,

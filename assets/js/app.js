@@ -243,6 +243,45 @@
   var initialSpecificTplId = initialRoute.tplId || '';
   currentActiveModule = initialRoute.explicitModule || DEFAULT_WORKSPACE_MODULE;
 
+  function getActiveWorkspaceId() {
+    try {
+      var ctx = window.__qfOrgContext;
+      if (ctx && ctx.activeOrg && ctx.activeOrg.id) return String(ctx.activeOrg.id);
+      var usr = window.__qfUser;
+      if (usr && usr.activeOrg && usr.activeOrg.id) return String(usr.activeOrg.id);
+    } catch (e) {}
+    return 'default';
+  }
+
+  function saveLastActiveBoardId(activeBoardId, workspaceId) {
+    if (!activeBoardId || activeBoardId === 'new-collaborative-board') return;
+    var wsId = String(workspaceId || getActiveWorkspaceId() || 'default').trim() || 'default';
+    try {
+      localStorage.setItem('quantalflow_last_active_board_' + wsId, String(activeBoardId));
+    } catch (e) {}
+  }
+
+  function recordBoardAccess(activeBoardId) {
+    if (!activeBoardId || activeBoardId === 'new-collaborative-board') return;
+    var wsId = getActiveWorkspaceId();
+    saveLastActiveBoardId(activeBoardId, wsId);
+    try {
+      fetch('/api/boards/' + encodeURIComponent(activeBoardId) + '/access', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId: wsId })
+      })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (data && data.boardId) {
+            saveLastActiveBoardId(data.boardId, data.workspaceId || wsId);
+          }
+        })
+        .catch(function () {});
+    } catch (e) {}
+  }
+
   function readPendingTemplateBundle(id) {
     if (!id) return null;
     try {
@@ -4072,10 +4111,24 @@
 
   function getAddWsTemplatesForModule(mod) {
     var key = String(mod || 'whiteboard').toLowerCase();
+    if (key === 'mindmap' && !Array.isArray(window.QFEdrawMindMapTemplates) && window.QFLazy && !window.__qfEdrawLoading) {
+      window.__qfEdrawLoading = true;
+      window.QFLazy.loadScript('/assets/js/mindmap-templates-catalog.js', {
+        check: function () { return Array.isArray(window.QFEdrawMindMapTemplates); }
+      }).then(function () {
+        if (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.syncEdrawTemplates === 'function') {
+          window.WorkspaceFrameworks.syncEdrawTemplates();
+        }
+        renderAddWorkspaceTemplates();
+      }).catch(function () {});
+    }
     if (typeof window.QFGetModuleTemplates === 'function') {
       return window.QFGetModuleTemplates(key);
     }
     if (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.byId === 'function') {
+      if (typeof window.WorkspaceFrameworks.syncEdrawTemplates === 'function') {
+        window.WorkspaceFrameworks.syncEdrawTemplates();
+      }
       var fw = window.WorkspaceFrameworks.byId(key);
       if (fw && Array.isArray(fw.templates)) return fw.templates.slice();
     }
@@ -4134,10 +4187,14 @@
     var activeId = addWsSelectedTemplateId || '';
     grid.innerHTML = cards.map(function (tpl) {
       var selected = (tpl.id || '') === activeId;
-      var preview = tpl.previewSvg ||
-        ('<div style="width:100%;height:100%;display:grid;place-items:center;background:' + meta.tint + ';color:' + meta.ink + ';">' + meta.icon + '</div>');
+      var preview = (tpl.id && window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.renderTemplatePreview === 'function')
+        ? window.WorkspaceFrameworks.renderTemplatePreview(mod, tpl, { width: 200, height: 74 })
+        : (tpl.previewSvg || ('<div style="width:100%;height:100%;display:grid;place-items:center;background:' + meta.tint + ';color:' + meta.ink + ';">' + meta.icon + '</div>'));
       var tagHtml = tpl.tag ? ('<span class="qf-ws-tpl-card__tag">' + escapeHtml(tpl.tag) + '</span>') : '';
-      var metaHtml = tpl.structure ? ('<span class="qf-ws-tpl-card__meta">' + escapeHtml(tpl.structure) + '</span>') : '';
+      var badgeText = (tpl.id && window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.getTemplateBadge === 'function')
+        ? window.WorkspaceFrameworks.getTemplateBadge(mod, tpl)
+        : (tpl.structure || '');
+      var metaHtml = badgeText ? ('<span class="qf-ws-tpl-card__meta">' + escapeHtml(badgeText) + '</span>') : '';
 
       return '<button class="qf-ws-tpl-card' + (selected ? ' is-selected' : '') + '"' +
         ' data-add-ws-template="' + escapeHtml(tpl.id || '') + '" type="button" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '" title="' + escapeHtml(tpl.label) + '">' +
@@ -4213,8 +4270,10 @@
     var normalized = String(mod || currentActiveModule || DEFAULT_WORKSPACE_MODULE).toLowerCase();
     var titleText = (titleInput && titleInput.value) ? titleInput.value.trim() : (currentTitle || 'Project Workspace');
 
-    if (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.buildInitialWorkspace === 'function') {
-      var built = window.WorkspaceFrameworks.buildInitialWorkspace(normalized, templateId, titleText, '');
+    if (window.WorkspaceFrameworks && (typeof window.WorkspaceFrameworks.getCanonicalTemplate === 'function' || typeof window.WorkspaceFrameworks.buildInitialWorkspace === 'function')) {
+      var built = typeof window.WorkspaceFrameworks.getCanonicalTemplate === 'function'
+        ? window.WorkspaceFrameworks.getCanonicalTemplate(normalized, templateId, titleText, '')
+        : window.WorkspaceFrameworks.buildInitialWorkspace(normalized, templateId, titleText, '');
       if (built) {
         if (normalized === 'whiteboard' && built.whiteboardState) {
           boardModules.whiteboard = boardModules.whiteboard || {};
@@ -4563,6 +4622,7 @@
         if (myLoadSeq !== loadBoardSeq) return;
         if (board) {
           boardId = board.id || boardId;
+          recordBoardAccess(boardId);
           serverBoardVersion = board.version || 1;
           loadedStateRef = (board.state && board.state.version === 2) ? board.state : null;
           if (titleInput && board.title) {
@@ -4616,12 +4676,26 @@
           if (initialSpecificTplId) {
             var requestedTplId = initialSpecificTplId;
             initialSpecificTplId = '';
-            if (currentActiveModule !== 'project-planning' && currentActiveModule !== 'whiteboard') {
-              if (window.WhiteboardSuite) window.WhiteboardSuite.close();
-              if (window.ProjectPlanningSuite) window.ProjectPlanningSuite.close();
-            }
-            if (applyFrameworkTemplateToModule(currentActiveModule, requestedTplId)) {
-              return;
+            // If the server board ALREADY carries the exact saved template state
+            // (e.g. created via /resources/templates/ or Dashboard New Board), do NOT
+            // overwrite or double-hydrate it — let the normal restore path render it 1:1.
+            var alreadyHydrated = Boolean(
+              board.state &&
+              board.state.selectedTemplate === requestedTplId &&
+              (
+                (Array.isArray(board.state.items) && board.state.items.length > 0) ||
+                (boardModules.whiteboard && boardModules.whiteboard.whiteboardState && Array.isArray(boardModules.whiteboard.whiteboardState.objects) && boardModules.whiteboard.whiteboardState.objects.length > 0) ||
+                currentActiveModule === 'project-planning'
+              )
+            );
+            if (!alreadyHydrated) {
+              if (currentActiveModule !== 'project-planning' && currentActiveModule !== 'whiteboard') {
+                if (window.WhiteboardSuite) window.WhiteboardSuite.close();
+                if (window.ProjectPlanningSuite) window.ProjectPlanningSuite.close();
+              }
+              if (applyFrameworkTemplateToModule(currentActiveModule, requestedTplId)) {
+                return;
+              }
             }
           }
 
@@ -5501,13 +5575,13 @@
     });
   });
 
-  async function requestDeepSeek(prompt, mode) {
+  async function requestDeepSeek(prompt, mode, extraPayload) {
     var res;
     try {
       res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: prompt, mode: mode })
+        body: JSON.stringify(Object.assign({ prompt: prompt, mode: mode }, extraPayload || {}))
       });
     } catch (e) {
       // Offline, DNS failure, CORS, aborted request.
@@ -5531,12 +5605,67 @@
       aiGenerateBtn.disabled = true;
       aiGenerateBtn.innerHTML = '<span>DeepSeek generating…</span>';
     }
+
+    // If a template is already hydrated on the canvas, fill ONLY its existing
+    // node text in-place so the selected template's exact visual hierarchy
+    // (pill nodes, sticky/card nodes, curved connectors, and colors) is preserved.
+    var existingNodes = Array.from(canvas.querySelectorAll('.canvas-item[data-id]')).filter(function (el) {
+      return el.dataset.type && el.dataset.type !== 'frame';
+    });
+
     if (aiStatus) {
-      aiStatus.textContent = 'DeepSeek AI is building your ' + currentAiMode + ' layout…';
+      aiStatus.textContent = existingNodes.length
+        ? 'DeepSeek AI is filling your template while preserving its layout…'
+        : ('DeepSeek AI is building your ' + currentAiMode + ' layout…');
       aiStatus.className = 'ai-status-msg is-loading';
     }
 
     try {
+      if (existingNodes.length > 0) {
+        var nodePayload = existingNodes.map(function (el) {
+          var contentEl = el.querySelector('.canvas-item-content');
+          var rawText = contentEl ? (contentEl.innerText || contentEl.textContent || '').trim() : '';
+          var isRoot = Boolean(contentEl && contentEl.querySelector('strong'));
+          return {
+            id: el.dataset.id,
+            type: el.dataset.type,
+            shapeType: el.dataset.shapeType || '',
+            isRoot: isRoot,
+            text: rawText
+          };
+        });
+        var fillData = await requestDeepSeek(prompt, 'template-fill', { nodes: nodePayload });
+        var updates = (fillData && fillData.structured && fillData.structured.updates) || null;
+        if (updates && typeof updates === 'object') {
+          pushHistory();
+          var updatedCount = 0;
+          existingNodes.forEach(function (el) {
+            var nextText = updates[el.dataset.id];
+            if (typeof nextText !== 'string' || !nextText.trim()) return;
+            var contentEl = el.querySelector('.canvas-item-content');
+            if (!contentEl) return;
+            var wasBold = Boolean(contentEl.querySelector('strong'));
+            contentEl.innerHTML = wasBold
+              ? ('<strong>' + escapeHtml(nextText.trim()) + '</strong>')
+              : escapeHtml(nextText.trim());
+            updatedCount += 1;
+          });
+          if (updatedCount > 0) {
+            renderConnectors();
+            scheduleSave();
+            if (aiStatus) {
+              aiStatus.textContent = 'Updated ' + updatedCount + ' template nodes in-place!';
+              aiStatus.className = 'ai-status-msg is-success';
+            }
+            setTimeout(function () {
+              closeModal(document.getElementById('modal-ai'));
+              if (aiStatus) aiStatus.textContent = '';
+            }, 550);
+            return;
+          }
+        }
+      }
+
       var data = await requestDeepSeek(prompt, currentAiMode);
       pushHistory();
 
@@ -6021,6 +6150,19 @@
       return;
     }
 
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (typeof saveBoardCheckpoint === 'function') {
+        saveBoardCheckpoint('');
+      }
+      return;
+    }
+    if (e.key === 'Escape' && document.getElementById('version-history-drawer')?.classList.contains('is-open')) {
+      e.preventDefault();
+      if (typeof closeVersionHistory === 'function') closeVersionHistory();
+      return;
+    }
+
     if (isEditingText) return;
 
     if (e.key === 'Tab' && selectedEl && !selectedEl.classList.contains('canvas-frame') && !selectedEl.classList.contains('canvas-doc')) {
@@ -6097,6 +6239,259 @@
     toastTimer = setTimeout(function () {
       toastEl.classList.remove('is-visible');
     }, 2600);
+  }
+
+  /* ---------- Manual Checkpoints & Version History Drawer ---------- */
+  var vhBtn = document.getElementById('btn-version-history');
+  var cpBtn = document.getElementById('btn-save-checkpoint');
+  var vhDrawer = document.getElementById('version-history-drawer');
+  var vhScrim = document.getElementById('version-history-scrim');
+  var vhCloseBtn = document.getElementById('vh-close-btn');
+  var vhListEl = document.getElementById('vh-list');
+  var vhFormEl = document.getElementById('vh-create-form');
+  var vhLabelInput = document.getElementById('vh-label-input');
+  var vhSaveBtn = document.getElementById('vh-save-btn');
+  var vhVersions = [];
+  var vhBusy = false;
+
+  function buildCheckpointSnapshot() {
+    var baseState = serializeBoardState();
+    return {
+      version: 2,
+      boardState: baseState,
+      viewport: { panX: panX, panY: panY, zoom: zoom },
+      theme: document.documentElement.getAttribute('data-theme') || 'light',
+      activeModule: currentActiveModule,
+      title: (titleInput && titleInput.value) ? titleInput.value.trim() : ''
+    };
+  }
+
+  function formatVersionTime(ts) {
+    try {
+      return new Date(Number(ts || Date.now())).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit'
+      });
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function renderVersionHistory() {
+    if (!vhListEl) return;
+    if (!vhVersions.length) {
+      vhListEl.innerHTML = '<div class="vh-empty">No checkpoints saved yet. Press <kbd>Ctrl+S</kbd> or click <strong>Save Checkpoint</strong> to create your first milestone.</div>';
+      return;
+    }
+    vhListEl.innerHTML = vhVersions.map(function (v) {
+      var isAutoBackup = String(v.label || '').toLowerCase() === 'before restore';
+      return '<div class="vh-item" data-version-id="' + escapeHtml(v.id) + '">' +
+        '<div class="vh-item__info">' +
+          '<div class="vh-item__top">' +
+            '<span class="vh-item__label" title="' + escapeHtml(v.label) + '">' + escapeHtml(v.label) + '</span>' +
+            (isAutoBackup ? '<span class="vh-item__badge">Auto backup</span>' : '') +
+          '</div>' +
+          '<div class="vh-item__meta">' +
+            escapeHtml(formatVersionTime(v.createdAt)) +
+            (v.createdBy ? (' \u00b7 ' + escapeHtml(v.createdBy)) : '') +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="vh-item__restore" data-vh-restore="' + escapeHtml(v.id) + '">Restore</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  async function fetchVersionHistory() {
+    if (!boardId) {
+      renderVersionHistory();
+      return;
+    }
+    if (vhListEl && !vhVersions.length) {
+      vhListEl.innerHTML = '<div class="vh-empty">Loading checkpoints\u2026</div>';
+    }
+    try {
+      var res = await fetch('/api/boards/' + encodeURIComponent(boardId) + '/versions', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      var data = await res.json();
+      vhVersions = Array.isArray(data.versions) ? data.versions : [];
+      renderVersionHistory();
+    } catch (e) {
+      renderVersionHistory();
+    }
+  }
+
+  function openVersionHistory() {
+    if (!vhDrawer) return;
+    vhDrawer.classList.add('is-open');
+    vhDrawer.setAttribute('aria-hidden', 'false');
+    if (vhScrim) {
+      vhScrim.classList.add('is-open');
+      vhScrim.setAttribute('aria-hidden', 'false');
+    }
+    if (vhBtn) vhBtn.setAttribute('aria-expanded', 'true');
+    fetchVersionHistory();
+  }
+
+  function closeVersionHistory() {
+    if (!vhDrawer) return;
+    vhDrawer.classList.remove('is-open');
+    vhDrawer.setAttribute('aria-hidden', 'true');
+    if (vhScrim) {
+      vhScrim.classList.remove('is-open');
+      vhScrim.setAttribute('aria-hidden', 'true');
+    }
+    if (vhBtn) vhBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  async function saveBoardCheckpoint(customLabel) {
+    if (vhBusy) return;
+    vhBusy = true;
+    if (cpBtn) cpBtn.disabled = true;
+    if (vhSaveBtn) vhSaveBtn.disabled = true;
+    var snapshot = buildCheckpointSnapshot();
+    try {
+      if (boardId) {
+        var res = await fetch('/api/boards/' + encodeURIComponent(boardId) + '/versions', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            label: String(customLabel || '').trim(),
+            snapshotData: snapshot
+          })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var data = await res.json();
+        if (data && data.version) {
+          vhVersions.unshift(data.version);
+          renderVersionHistory();
+        }
+      } else {
+        var nowTs = Date.now();
+        vhVersions.unshift({
+          id: 'ver_local_' + nowTs.toString(36),
+          boardId: 'local',
+          label: String(customLabel || '').trim() || formatVersionTime(nowTs),
+          snapshotData: JSON.stringify(snapshot),
+          createdBy: 'You',
+          createdAt: nowTs
+        });
+        renderVersionHistory();
+      }
+      if (vhLabelInput && customLabel) vhLabelInput.value = '';
+      showToast('Checkpoint saved');
+    } catch (err) {
+      showToast('Could not save checkpoint');
+    } finally {
+      vhBusy = false;
+      if (cpBtn) cpBtn.disabled = false;
+      if (vhSaveBtn) vhSaveBtn.disabled = false;
+    }
+  }
+
+  async function restoreBoardCheckpoint(versionId) {
+    if (!versionId || vhBusy) return;
+    vhBusy = true;
+    var restoreButtons = vhListEl ? vhListEl.querySelectorAll('.vh-item__restore') : [];
+    restoreButtons.forEach(function (b) { b.disabled = true; });
+    var liveSnapshot = buildCheckpointSnapshot();
+    try {
+      var restoredSnapshot = null;
+      if (boardId) {
+        var res = await fetch('/api/boards/' + encodeURIComponent(boardId) + '/versions/' + encodeURIComponent(versionId) + '/restore', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ currentSnapshot: liveSnapshot })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var data = await res.json();
+        if (data && data.board && data.board.version) {
+          serverBoardVersion = Number(data.board.version);
+        }
+        if (Array.isArray(data.versions)) {
+          vhVersions = data.versions;
+        }
+        restoredSnapshot = data.snapshot || (data.board && data.board.state) || null;
+      } else {
+        var found = vhVersions.find(function (v) { return v.id === versionId; });
+        if (!found) throw new Error('Not found');
+        var nowTs = Date.now();
+        vhVersions.unshift({
+          id: 'ver_local_' + nowTs.toString(36),
+          boardId: 'local',
+          label: 'Before restore',
+          snapshotData: JSON.stringify(liveSnapshot),
+          createdBy: 'You',
+          createdAt: nowTs
+        });
+        restoredSnapshot = JSON.parse(found.snapshotData);
+      }
+
+      if (restoredSnapshot) {
+        var nextBoardState = (restoredSnapshot.boardState && typeof restoredSnapshot.boardState === 'object')
+          ? restoredSnapshot.boardState
+          : restoredSnapshot;
+        pushHistory();
+        clearCanvasElementsOnly();
+        restoreBoardState(nextBoardState);
+        if (nextBoardState.modules && typeof nextBoardState.modules === 'object') {
+          boardModules = nextBoardState.modules;
+        }
+        if (restoredSnapshot.viewport && typeof restoredSnapshot.viewport === 'object') {
+          if (Number.isFinite(restoredSnapshot.viewport.panX)) panX = restoredSnapshot.viewport.panX;
+          if (Number.isFinite(restoredSnapshot.viewport.panY)) panY = restoredSnapshot.viewport.panY;
+          if (Number.isFinite(restoredSnapshot.viewport.zoom)) zoom = restoredSnapshot.viewport.zoom;
+          updateTransform();
+        }
+        if (restoredSnapshot.theme) {
+          document.documentElement.setAttribute('data-theme', restoredSnapshot.theme);
+        }
+        starterDismissedByUser = true;
+        syncEmptyBoardStarter();
+        renderConnectors();
+      }
+      renderVersionHistory();
+      showToast('Checkpoint restored (backup saved)');
+    } catch (err) {
+      showToast('Could not restore checkpoint');
+    } finally {
+      vhBusy = false;
+      var btns = vhListEl ? vhListEl.querySelectorAll('.vh-item__restore') : [];
+      btns.forEach(function (b) { b.disabled = false; });
+    }
+  }
+
+  if (cpBtn) {
+    cpBtn.addEventListener('click', function () {
+      saveBoardCheckpoint('');
+    });
+  }
+  if (vhBtn) {
+    vhBtn.addEventListener('click', function () {
+      if (vhDrawer && vhDrawer.classList.contains('is-open')) closeVersionHistory();
+      else openVersionHistory();
+    });
+  }
+  if (vhCloseBtn) vhCloseBtn.addEventListener('click', closeVersionHistory);
+  if (vhScrim) vhScrim.addEventListener('click', closeVersionHistory);
+  if (vhFormEl) {
+    vhFormEl.addEventListener('submit', function (e) {
+      e.preventDefault();
+      saveBoardCheckpoint(vhLabelInput ? vhLabelInput.value : '');
+    });
+  }
+  if (vhListEl) {
+    vhListEl.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-vh-restore]');
+      if (!btn) return;
+      restoreBoardCheckpoint(btn.getAttribute('data-vh-restore'));
+    });
   }
 
   /* ---------- Boot ---------- */

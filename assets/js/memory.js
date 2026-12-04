@@ -257,21 +257,48 @@
       method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch)
     })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (d && d.ok) {
-          if (closeAfter) closeDetailPanel();
-          loadRegister(function () { if (!closeAfter && selectedId === id) openDetailPanel(id); });
+      .then(function (r) {
+        return r.json().then(function (d) {
+          if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+          return d;
+        });
+      })
+      .then(function () {
+        if (closeAfter) closeDetailPanel();
+        loadRegister(function () { if (!closeAfter && selectedId === id) openDetailPanel(id); });
+      })
+      .catch(function (err) {
+        if (window.QFDialog && window.QFDialog.alert) {
+          window.QFDialog.alert({ title: 'Update Failed', message: (err && err.message) || 'Could not update memory record.' });
         }
       });
   }
 
   function deleteRecord(id) {
-    fetch('/api/memory/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (d && d.ok) { closeDetailPanel(); loadRegister(); }
-      });
+    var confirmFn = window.QFDialog && window.QFDialog.confirm
+      ? window.QFDialog.confirm({
+          title: 'Delete memory record?',
+          message: 'This institutional memory record will be permanently deleted.',
+          confirmLabel: 'Delete',
+          tone: 'danger'
+        })
+      : Promise.resolve(true);
+    confirmFn.then(function (ok) {
+      if (!ok) return;
+      fetch('/api/memory/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
+        .then(function (r) {
+          return r.json().then(function (d) {
+            if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+            return d;
+          });
+        })
+        .then(function () { closeDetailPanel(); loadRegister(); })
+        .catch(function (err) {
+          if (window.QFDialog && window.QFDialog.alert) {
+            window.QFDialog.alert({ title: 'Delete Failed', message: (err && err.message) || 'Could not delete memory record.' });
+          }
+        });
+    });
   }
 
   function openCaptureModal() {
@@ -308,16 +335,24 @@
     fetch('/api/memory?' + qs.toString(), { credentials: 'same-origin' })
       .then(function (r) {
         if (r.status === 401) { window.location.href = '/login/?next=/dashboard/memory/'; return null; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (d) {
-        if (!d || !d.ok) return;
+        if (!d || !d.ok) throw new Error((d && d.error) || 'Failed to load memory register');
         state = d;
         renderHeader();
         renderNav();
         if (activeTab === 'assistant') renderAssistant();
         else renderRegister();
         if (typeof cb === 'function') cb();
+      })
+      .catch(function (err) {
+        if (els.content) {
+          els.content.innerHTML = '<div class="mem-empty" role="alert"><p>Could not load memory register (' +
+            String((err && err.message) || 'network error').replace(/</g, '&lt;') +
+            ').</p><button type="button" class="mem-btn" onclick="window.location.reload()">Retry</button></div>';
+        }
       });
   }
 

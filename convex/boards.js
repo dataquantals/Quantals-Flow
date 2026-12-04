@@ -45,7 +45,7 @@ function normalizeStateJson(stateJson) {
   }
 }
 
-function present(row) {
+function present(row, lastOpenedAt = null) {
   let state = null;
   try {
     state = row.stateJson ? normalizeStateObject(JSON.parse(row.stateJson)) : null;
@@ -53,6 +53,7 @@ function present(row) {
     state = null;
   }
   return {
+    _id: row._id,
     id: row.boardId,
     title: row.title,
     category: row.category,
@@ -62,33 +63,144 @@ function present(row) {
     state,
     hasSavedState: Boolean(row.stateJson && row.stateJson !== '{}'),
     createdAt: row.createdAt,
-    updatedAt: row.updatedAt
+    updatedAt: row.updatedAt,
+    lastOpenedAt: lastOpenedAt ?? null
   };
 }
 
-export const list = query({
+async function sortBoardsByMru(ctx, userId, workspaceId, boards) {
+  const activities = await ctx.db
+    .query('userBoardActivity')
+    .withIndex('by_user_workspace_lastOpened', (q) =>
+      q.eq('userId', userId).eq('workspaceId', workspaceId)
+    )
+    .order('desc')
+    .collect();
+
+  const lastOpenedByBoard = new Map();
+  for (const act of activities) {
+    if (!lastOpenedByBoard.has(act.boardId)) {
+      lastOpenedByBoard.set(act.boardId, act.lastOpenedAt);
+    }
+  }
+
+  return boards
+    .map((row) => ({
+      row,
+      lastOpenedAt: lastOpenedByBoard.has(row.boardId) ? lastOpenedByBoard.get(row.boardId) : null
+    }))
+    .sort((a, b) => {
+      const aOpened = a.lastOpenedAt !== null;
+      const bOpened = b.lastOpenedAt !== null;
+      if (aOpened && bOpened) {
+        if (b.lastOpenedAt !== a.lastOpenedAt) return b.lastOpenedAt - a.lastOpenedAt;
+      } else if (aOpened !== bOpened) {
+        return aOpened ? -1 : 1;
+      }
+      return (b.row.updatedAt || 0) - (a.row.updatedAt || 0);
+    });
+}
+
+export const getWorkspaceBoards = query({
   args: {
     secret: v.string(),
     userId: v.string(),
+    workspaceId: v.optional(v.string()),
     query: v.optional(v.string()),
     starredOnly: v.optional(v.boolean())
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
+    const workspaceId = (args.workspaceId || 'default').trim() || 'default';
     const mine = await ctx.db
       .query('boards')
       .withIndex('by_user', (q) => q.eq('userId', userId))
       .collect();
-    mine.sort((a, b) => b.updatedAt - a.updatedAt);
 
     const q = (args.query || '').trim().toLowerCase();
-    return mine
-      .filter((b) => {
-        if (args.starredOnly && !b.starred) return false;
-        if (q) return b.title.toLowerCase().includes(q) || b.category.toLowerCase().includes(q);
-        return true;
-      })
-      .map(present);
+    const filtered = mine.filter((b) => {
+      if (args.starredOnly && !b.starred) return false;
+      if (q) return b.title.toLowerCase().includes(q) || b.category.toLowerCase().includes(q);
+      return true;
+    });
+
+    const ordered = await sortBoardsByMru(ctx, userId, workspaceId, filtered);
+    return ordered.map(({ row, lastOpenedAt }) => present(row, lastOpenedAt));
+  }
+});
+
+export const list = query({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    workspaceId: v.optional(v.string()),
+    query: v.optional(v.string()),
+    starredOnly: v.optional(v.boolean())
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    const workspaceId = (args.workspaceId || 'default').trim() || 'default';
+    const mine = await ctx.db
+      .query('boards')
+      .withIndex('by_user', (q) => q.eq('userId', userId))
+      .collect();
+
+    const q = (args.query || '').trim().toLowerCase();
+    const filtered = mine.filter((b) => {
+      if (args.starredOnly && !b.starred) return false;
+      if (q) return b.title.toLowerCase().includes(q) || b.category.toLowerCase().includes(q);
+      return true;
+    });
+
+    const ordered = await sortBoardsByMru(ctx, userId, workspaceId, filtered);
+    return ordered.map(({ row, lastOpenedAt }) => present(row, lastOpenedAt));
+  }
+});
+
+export const recordBoardAccess = mutation({
+  args: {
+    secret: v.string(),
+    userId: v.string(),
+    workspaceId: v.optional(v.string()),
+    boardId: v.string(),
+    lastOpenedAt: v.optional(v.number())
+  },
+  handler: async (ctx, args) => {
+    const userId = requireUser(args);
+    const workspaceId = (args.workspaceId || 'default').trim() || 'default';
+    const lastOpenedAt = args.lastOpenedAt !== undefined ? Number(args.lastOpenedAt) : Date.now();
+    const existing = await ctx.db
+      .query('userBoardActivity')
+      .withIndex('by_user_board', (q) => q.eq('userId', userId).eq('boardId', args.boardId))
+      .first();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        workspaceId,
+        lastOpenedAt
+      });
+      return {
+        _id: existing._id,
+        userId,
+        workspaceId,
+        boardId: args.boardId,
+        lastOpenedAt
+      };
+    }
+
+    const _id = await ctx.db.insert('userBoardActivity', {
+      userId,
+      workspaceId,
+      boardId: args.boardId,
+      lastOpenedAt
+    });
+    return {
+      _id,
+      userId,
+      workspaceId,
+      boardId: args.boardId,
+      lastOpenedAt
+    };
   }
 });
 
@@ -242,6 +354,9 @@ export const upsertItem = mutation({
       );
       state.modules.whiteboard.whiteboardState.updatedAt = now;
     } else if (args.moduleKey) {
+      if (args.moduleKey === '__proto__' || args.moduleKey === 'constructor' || args.moduleKey === 'prototype') {
+        throw new ConvexError('Invalid moduleKey');
+      }
       if (!state.modules || typeof state.modules !== 'object') state.modules = {};
       if (!state.modules[args.moduleKey] || typeof state.modules[args.moduleKey] !== 'object') {
         state.modules[args.moduleKey] = { version: 2, items: [], connectors: [], paths: [] };
@@ -299,7 +414,7 @@ export const deleteItem = mutation({
     }
 
     const removeFrom = (arr) =>
-      Array.isArray(arr) ? arr.filter((x) => !x || String(x.id) !== String(args.itemId)) : [];
+      Array.isArray(arr) ? arr.filter((x) => x && String(x.id) !== String(args.itemId)) : [];
 
     if (args.collection === 'whiteboardObjects') {
       if (state.modules?.whiteboard?.whiteboardState) {
@@ -411,6 +526,40 @@ export const remove = mutation({
     if (!existing) return false;
     if (!owns(existing, userId)) throw new ConvexError('Forbidden');
     await ctx.db.delete(existing._id);
+    // Cascade-delete board versions, project plans, and planning section rows
+    const versions = await ctx.db
+      .query('boardVersions')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .collect();
+    for (const row of versions) await ctx.db.delete(row._id);
+
+    const plan = await ctx.db
+      .query('projectPlans')
+      .withIndex('by_board_id', (q) => q.eq('boardId', args.boardId))
+      .first();
+    if (plan && owns(plan, userId)) await ctx.db.delete(plan._id);
+
+    const planningTables = [
+      'projectPhases',
+      'projectTasks',
+      'projectMilestones',
+      'projectResources',
+      'projectTimesheets',
+      'projectWikiPages',
+      'projectFiles',
+      'projectRaidItems',
+      'projectChangeRequests'
+    ];
+    for (const table of planningTables) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex('by_board', (q) => q.eq('boardId', args.boardId))
+        .collect();
+      for (const row of rows) {
+        if (!row.userId || row.userId === userId) await ctx.db.delete(row._id);
+      }
+    }
+
     return true;
   }
 });

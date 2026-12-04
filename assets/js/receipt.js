@@ -1103,13 +1103,21 @@
     }).then(done, done);
   });
 
+  function createEmptyDoc() {
+    var d = todayIso();
+    return {
+      coName: '', tagline: '', addr1: '', addr2: '', phone: '', logo: '',
+      date: d, custId: '', qno: generateDocNumber(''), valid: addDaysIso(d, VALID_DAYS), prepBy: '',
+      toName: '', toOrg: '', toAddr1: '', toAddr2: '', toPhone: '', comments: '',
+      salesperson: '', po: '', shipDate: '', shipVia: '', fob: '', terms: '',
+      notes: '', footer: '', taxRate: 0, other: 0, items: [{ q: 1, d: '', p: 0, t: false }]
+    };
+  }
+
   /* ------------------------------------------------------------------ boot */
   function boot() {
-    // Immediately render default state and clear aria-busy so the sheet is never grayed out
-    S = sample();
-    fillFields();
-    buildRows();
-    if (sheet) sheet.removeAttribute('aria-busy');
+    if (sheet) sheet.setAttribute('aria-busy', 'true');
+    setStatus('saving', 'Loading your receipt…');
 
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then(function (res) {
@@ -1133,23 +1141,19 @@
         if (dirty) return;
         var saved = data.receipt;
         var fresh = !isValidReceipt(saved);
-        S = fresh ? sample() : saved;
-        var autoFilled = false;
-        if (S.coName === 'Quantals Solution') { S.coName = 'Data Quantals Solutions'; autoFilled = true; }
-        if (!S.date || !/^\d{4}-\d{2}-\d{2}$/.test(S.date)) { S.date = todayIso(); autoFilled = true; }
-        if (!S.valid || !/^\d{4}-\d{2}-\d{2}$/.test(S.valid)) { S.valid = addDaysIso(S.date, VALID_DAYS); autoFilled = true; }
-        if (!S.qno || !String(S.qno).trim()) { S.qno = generateDocNumber(''); autoFilled = true; }
+        S = fresh ? createEmptyDoc() : saved;
+        if (!S.date || !/^\d{4}-\d{2}-\d{2}$/.test(S.date)) S.date = todayIso();
+        if (!S.valid || !/^\d{4}-\d{2}-\d{2}$/.test(S.valid)) S.valid = addDaysIso(S.date, VALID_DAYS);
+        if (!S.qno || !String(S.qno).trim()) S.qno = generateDocNumber('');
         fillFields();
         buildRows();
         if (sheet) sheet.removeAttribute('aria-busy');
-        if (fresh || autoFilled) {
-          // First visit or backfilled date/number: store server-side & in Convex.
-          scheduleSave();
-        } else {
-          setStatus('saved', 'All changes saved');
-        }
+        setStatus('saved', fresh ? 'New blank receipt ready' : 'All changes saved');
       })
       .catch(function (err) {
+        S = createEmptyDoc();
+        fillFields();
+        buildRows();
         if (sheet) sheet.removeAttribute('aria-busy');
         setStatus('error', 'We could not load your receipt (' + err.message + '). Refresh to try again.');
       });

@@ -2,6 +2,26 @@ import { mutation, query } from './_generated/server.js';
 import { v, ConvexError } from 'convex/values';
 import { requireUser } from './authHelpers';
 
+/** Verify caller is OWNER or ADMIN of `orgId` (throws Forbidden otherwise). */
+async function requireOrgAdmin(ctx, orgId, userId) {
+  const org = await ctx.db
+    .query('organizations')
+    .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
+    .first();
+  if (!org) throw new ConvexError('Organisation not found');
+  if (org.ownerUserId === userId) return org;
+
+  const membership = await ctx.db
+    .query('orgMemberships')
+    .withIndex('by_org_user', (q) => q.eq('orgId', orgId).eq('userId', userId))
+    .first();
+  const role = String(membership?.role || '').toUpperCase();
+  if (!membership || !['OWNER', 'ADMIN'].includes(role)) {
+    throw new ConvexError('Forbidden: org admin privileges required');
+  }
+  return org;
+}
+
 /** List all organisations the authenticated user belongs to. */
 export const listUserOrgs = query({
   args: { secret: v.string(), userId: v.string() },
@@ -116,6 +136,9 @@ export const upsertOrganization = mutation({
       .query('organizations')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
       .first();
+    if (existing) {
+      await requireOrgAdmin(ctx, args.orgId, userId);
+    }
 
     const doc = {
       orgId: args.orgId,
@@ -187,7 +210,8 @@ export const upsertMembership = mutation({
     joinedAt: v.number()
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const now = Date.now();
     const existing = await ctx.db
       .query('orgMemberships')
@@ -230,7 +254,10 @@ export const removeMembership = mutation({
     memberUserId: v.string()
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    if (args.memberUserId !== userId) {
+      await requireOrgAdmin(ctx, args.orgId, userId);
+    }
     const existing = await ctx.db
       .query('orgMemberships')
       .withIndex('by_org_user', (q) => q.eq('orgId', args.orgId).eq('userId', args.memberUserId))
@@ -255,7 +282,8 @@ export const upsertDepartment = mutation({
     createdAt: v.optional(v.number())
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const now = Date.now();
     const existing = await ctx.db
       .query('orgDepartments')
@@ -289,7 +317,8 @@ export const deleteDepartment = mutation({
     deptId: v.string()
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const existing = await ctx.db
       .query('orgDepartments')
       .withIndex('by_org_dept', (q) => q.eq('orgId', args.orgId).eq('deptId', args.deptId))
@@ -334,7 +363,8 @@ export const upsertTeam = mutation({
     createdAt: v.optional(v.number())
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const now = Date.now();
     const existing = await ctx.db
       .query('orgTeams')
@@ -369,7 +399,8 @@ export const deleteTeam = mutation({
     teamId: v.string()
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const existing = await ctx.db
       .query('orgTeams')
       .withIndex('by_org_team', (q) => q.eq('orgId', args.orgId).eq('teamId', args.teamId))
@@ -408,7 +439,8 @@ export const upsertInvitation = mutation({
     expiresAt: v.number()
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const existing = await ctx.db
       .query('orgInvitations')
       .withIndex('by_org_invite', (q) => q.eq('orgId', args.orgId).eq('inviteId', args.inviteId))
@@ -445,7 +477,8 @@ export const deleteInvitation = mutation({
     inviteId: v.string()
   },
   handler: async (ctx, args) => {
-    requireUser(args);
+    const userId = requireUser(args);
+    await requireOrgAdmin(ctx, args.orgId, userId);
     const existing = await ctx.db
       .query('orgInvitations')
       .withIndex('by_org_invite', (q) => q.eq('orgId', args.orgId).eq('inviteId', args.inviteId))

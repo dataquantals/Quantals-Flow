@@ -1,5 +1,5 @@
 import { mutation, query } from './_generated/server.js';
-import { v } from 'convex/values';
+import { v, ConvexError } from 'convex/values';
 import { requireUser } from './authHelpers';
 
 function toNum(v) {
@@ -70,11 +70,12 @@ export const upsertInvoice = mutation({
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
-    let qData = {};
+    let qData;
     try {
-      qData = JSON.parse(args.invoiceJson || '{}') || {};
+      qData = JSON.parse(args.invoiceJson || '{}');
+      if (!qData || typeof qData !== 'object' || Array.isArray(qData)) throw new Error('Expected JSON object');
     } catch {
-      qData = {};
+      throw new ConvexError('Invalid invoiceJson payload; refusing to overwrite existing invoice');
     }
 
     const ino = toStr(qData.qno || qData.ino || '000001').trim() || '000001';

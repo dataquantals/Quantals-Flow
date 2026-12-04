@@ -45,7 +45,16 @@ const EXPORTABLE_TABLES = new Set([
   'crmActivity',
   'contactLeads',
   'organizations',
-  'orgMemberships'
+  'orgMemberships',
+  'orgDepartments',
+  'orgTeams',
+  'orgInvitations',
+  'boardVersions',
+  'boardMembers',
+  'todos',
+  'userTodoSettings',
+  'orgMemoryRecords',
+  'orgMemorySettings'
 ]);
 
 /** Paginated server-authenticated export of a single Convex table for backup archives. */
@@ -396,6 +405,11 @@ export const recordScheduledTick = internalMutation({
         retryCount: 0,
         metadataJson: JSON.stringify({ frequency, dueAt: cfg.nextScheduledAt || now }),
         createdAt: now
+      });
+      await ctx.db.patch(cfg._id, {
+        lastScheduledAt: now,
+        nextScheduledAt: now + intervalMs,
+        updatedAt: now
       });
     }
     return { due, frequency, now };

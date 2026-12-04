@@ -689,11 +689,11 @@
   }
 
   function renderThumb(t) {
-    if (t.previewImg) {
-      return '<img src="' + esc(t.previewImg) + '" alt="' + esc(t.title) + '" loading="lazy" />';
-    }
     if (window.QFTemplateBlueprints && typeof window.QFTemplateBlueprints.renderPreviewSvg === 'function') {
       return window.QFTemplateBlueprints.renderPreviewSvg(t);
+    }
+    if (t.previewImg) {
+      return '<img src="' + esc(t.previewImg) + '" alt="' + esc(t.title) + '" loading="lazy" />';
     }
     var fn = KIND[t.kind] || KIND.flow;
     return fn(t.color || '#2563eb');
@@ -784,6 +784,13 @@
 
   function cardHTML(t) {
     var fav = st.favs.indexOf(t.id) !== -1;
+    var graphBadge = '';
+    if (window.QFTemplateBlueprints && typeof window.QFTemplateBlueprints.compile === 'function') {
+      var bp = window.QFTemplateBlueprints.compile(t);
+      if (bp && Array.isArray(bp.nodes) && Array.isArray(bp.edges) && bp.nodes.length) {
+        graphBadge = bp.nodes.length + ' Node' + (bp.nodes.length === 1 ? '' : 's') + ' \u2022 ' + bp.edges.length + ' Connection' + (bp.edges.length === 1 ? '' : 's');
+      }
+    }
     return '<article class="qf-tpl-card">' +
       '<div class="qf-tpl-thumb">' + renderThumb(t) +
         '<div class="qf-tpl-badges">' +
@@ -800,7 +807,7 @@
         '</div>' +
       '</div>' +
       '<h5 data-tpl-act="preview" data-id="' + esc(t.id) + '" tabindex="0">' + esc(t.title) + '</h5>' +
-      '<div class="qf-tpl-meta"><span>' + esc(t.type) + '</span><span>' + (t.mine ? 'Created by you' : num(t.uses) + ' uses') + '</span></div>' +
+      '<div class="qf-tpl-meta"><span>' + esc(t.type) + '</span><span>' + esc(graphBadge || (t.mine ? 'Created by you' : num(t.uses) + ' uses')) + '</span></div>' +
     '</article>';
   }
 

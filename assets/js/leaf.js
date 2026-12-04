@@ -2906,13 +2906,16 @@
 
     var searchBtn = $('#lf-btnSearch');
     if (searchBtn) searchBtn.onclick = function () { openSearch(); };
-    $('#lf-btnLogo').onclick = function () {
-      if (isBoardScoped && boardSpaceId && spaces[boardSpaceId] && spaces[boardSpaceId].roots.length) {
-        selectPage(spaces[boardSpaceId].roots[0]);
-      } else {
-        showHome();
-      }
-    };
+    var logoBtn = $('#lf-btnLogo');
+    if (logoBtn) {
+      logoBtn.onclick = function () {
+        if (isBoardScoped && boardSpaceId && spaces[boardSpaceId] && spaces[boardSpaceId].roots.length) {
+          selectPage(spaces[boardSpaceId].roots[0]);
+        } else {
+          showHome();
+        }
+      };
+    }
     $('#lf-spaceBtn').onclick = function (e) { spaceMenu(e.currentTarget); };
 
     var topSearch = document.getElementById('leaf-top-search');

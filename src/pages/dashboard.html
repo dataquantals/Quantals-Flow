@@ -180,20 +180,19 @@ scripts: /assets/js/workspace-nav.js, /assets/js/workspace-router.js, /assets/js
         <h2 id="dash-boards-heading">Boards in this workspace</h2>
       </div>
 
-      <section class="dash__grid" id="dash-boards-grid">
+      <section class="dash__grid" id="dash-boards-grid" aria-busy="true">
         <a class="dash-card dash-card--new" href="/app/" id="card-new-blank">
           <span class="dash-card__plus" aria-hidden="true">+</span>
           <p class="dash-card__new-title"><span>Start New</span><span>Collaborative Board</span></p>
         </a>
-        <a class="dash-card dash-card--tinted" style="--dash-tint:210" href="/app/"><p>Q4 Intelligent Canvas &amp; Architecture</p><span class="dash-card__meta">Edited just now &bull; Open in App &rarr;</span></a>
-        <a class="dash-card dash-card--tinted" style="--dash-tint:275" href="/app/"><p>Product Roadmap Q4</p><span class="dash-card__meta">Edited 2h ago &bull; Open in App &rarr;</span></a>
-        <a class="dash-card dash-card--tinted" style="--dash-tint:148" href="/app/"><p>Customer Research Synthesis</p><span class="dash-card__meta">Edited yesterday &bull; Open in App &rarr;</span></a>
+        <div class="dash-card dash-card--skeleton" aria-hidden="true"><p>Loading boards…</p></div>
+        <div class="dash-card dash-card--skeleton" aria-hidden="true"><p>Loading boards…</p></div>
       </section>
 
       <section class="dash__stats">
-        <div class="dash-stat"><p class="dash-stat__num" id="dash-board-count">4</p><p>Boards</p></div>
-        <div class="dash-stat"><p class="dash-stat__num" id="dash-starred-count">2</p><p>Starred boards</p></div>
-        <div class="dash-stat"><p class="dash-stat__num">3</p><p>Team Spaces</p></div>
+        <div class="dash-stat"><p class="dash-stat__num" id="dash-board-count">&mdash;</p><p>Boards</p></div>
+        <div class="dash-stat"><p class="dash-stat__num" id="dash-starred-count">&mdash;</p><p>Starred boards</p></div>
+        <div class="dash-stat"><p class="dash-stat__num" id="dash-spaces-count">&mdash;</p><p>Team Spaces</p></div>
         <div class="dash-stat"><p class="dash-stat__num" id="dash-role-stat">&mdash;</p><p>Your role</p></div>
       </section>
 

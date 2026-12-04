@@ -123,7 +123,7 @@ nav: enterprise
 
     
       <!-- ============ CONTACT FORM ============ -->
-      <section class="section section--warm" id="contact-form">
+      <section class="section section--warm" id="contact-section">
         <div class="container">
           <div class="split split--form">
             <div class="split__copy reveal">
@@ -145,7 +145,7 @@ nav: enterprise
             </div>
             
             <div class="split__art reveal">
-              <form class="form-card" id="enterprise-contact-form" style="width: 100%; max-width: 520px;" onsubmit="event.preventDefault(); document.getElementById('contact-status').textContent='Thank you! Our enterprise sales team will reach out shortly.'; document.getElementById('contact-status').className='form-msg is-ok';">
+              <form class="form-card" id="contact-form" style="width: 100%; max-width: 520px;">
                 <h3 class="form-card__title">Request a tailored demo</h3>
                 <p class="form-card__sub">Connect with a product specialist</p>
 
@@ -176,11 +176,11 @@ nav: enterprise
                 </div>
 
                 <div class="field">
-                  <label for="c-notes">How can we help?</label>
-                  <textarea id="c-notes" name="notes" placeholder="Tell us about your team's use cases, current challenges, or tool consolidation goals..."></textarea>
+                  <label for="c-message">How can we help?</label>
+                  <textarea id="c-message" name="notes" placeholder="Tell us about your team's use cases, current challenges, or tool consolidation goals..."></textarea>
                 </div>
 
-                <p class="form-msg" id="contact-status"></p>
+                <p class="form-msg" id="contact-msg" role="status" aria-live="polite"></p>
 
                 <button class="btn btn--blue form-card__submit" type="submit">Submit Request</button>
                 <p class="form-card__note">By submitting, you agree to our <a href="/resources/help/">Privacy Policy</a>.</p>

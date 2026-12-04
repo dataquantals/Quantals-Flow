@@ -37,7 +37,10 @@ export const saveAvatar = mutation({
       .first();
 
     // The avatar may only be written onto the caller's own user row.
-    if (existing && existing.externalId !== userId) throw new ConvexError('Forbidden');
+    // Support both Convex Auth 2.0 `_id` and legacy bridge `externalId`.
+    if (existing && String(existing._id) !== userId && existing.externalId !== userId) {
+      throw new ConvexError('Forbidden');
+    }
 
     const url = await ctx.storage.getUrl(args.storageId);
     if (existing) {

@@ -6,6 +6,7 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/router?__api_path=$1" },
     { "source": "/app/(.*)", "destination": "/app/index.html" },
+    { "source": "/board/(.*)", "destination": "/app/index.html" },
     { "source": "/dashboard/notepad", "destination": "/notepad/index.html" },
     { "source": "/dashboard/notepad/", "destination": "/notepad/index.html" },
     { "source": "/dashboard/todo", "destination": "/todo/index.html" },

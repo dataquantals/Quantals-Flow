@@ -14,4 +14,10 @@ crons.interval(
   internal.backups.recordScheduledTick
 );
 
+crons.interval(
+  'purge expired sessions',
+  { hours: 6 },
+  internal.sessions.purgeExpired
+);
+
 export default crons;

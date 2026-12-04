@@ -17,6 +17,39 @@
   var allBoards = [];
   var activeFilter = 'all';
   var searchQuery = '';
+  var activeWorkspaceId = 'default';
+
+  function getWorkspaceId() {
+    if (activeWorkspaceId && activeWorkspaceId !== 'default') return activeWorkspaceId;
+    try {
+      var ctx = window.__qfOrgContext;
+      if (ctx && ctx.activeOrg && ctx.activeOrg.id) return String(ctx.activeOrg.id);
+      var usr = window.__qfUser;
+      if (usr && usr.activeOrg && usr.activeOrg.id) return String(usr.activeOrg.id);
+    } catch (e) {}
+    return activeWorkspaceId || 'default';
+  }
+
+  function getLastActiveBoardId(workspaceId) {
+    var wsId = String(workspaceId || getWorkspaceId() || 'default').trim() || 'default';
+    try {
+      return localStorage.getItem('quantalflow_last_active_board_' + wsId) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveLastActiveBoardId(boardId, workspaceId) {
+    if (!boardId) return;
+    var wsId = String(workspaceId || getWorkspaceId() || 'default').trim() || 'default';
+    try {
+      localStorage.setItem('quantalflow_last_active_board_' + wsId, String(boardId));
+    } catch (e) {}
+  }
+
+  function boardRouteUrl(boardId) {
+    return '/board/' + encodeURIComponent(String(boardId || ''));
+  }
 
   var SPACE_ROUTE_MAP = {
     'all': '/dashboard/',
@@ -73,14 +106,15 @@
     window.location.replace('/login/?next=' + encodeURIComponent(currentPath));
   }
 
-  function timeAgo(ts) {
+  function timeAgo(ts, verb) {
+    var prefix = verb || 'Edited';
     var diffSec = Math.max(1, Math.floor((Date.now() - (ts || Date.now())) / 1000));
-    if (diffSec < 60) return 'Edited just now';
+    if (diffSec < 60) return prefix + ' just now';
     var m = Math.floor(diffSec / 60);
-    if (m < 60) return 'Edited ' + m + 'm ago';
+    if (m < 60) return prefix + ' ' + m + 'm ago';
     var h = Math.floor(m / 60);
-    if (h < 24) return 'Edited ' + h + 'h ago';
-    return 'Edited ' + Math.floor(h / 24) + 'd ago';
+    if (h < 24) return prefix + ' ' + h + 'h ago';
+    return prefix + ' ' + Math.floor(h / 24) + 'd ago';
   }
 
   /* ---------- Card tints ----------
@@ -206,28 +240,31 @@
       '</a>';
     var tintMap = buildTintMap(allBoards);
 
-    filtered.forEach(function (b) {
+    filtered.forEach(function (b, idx) {
       var starClass = b.starred ? 'is-starred' : '';
       var safeTitle = escapeHtml(b.title || 'Untitled Board');
-      var safeId = escapeHtml(b.id || '');
+      var boardId = b._id || b.id || '';
+      var safeId = escapeHtml(boardId);
       var starLabel = (b.starred ? 'Unstar ' : 'Star ') + safeTitle;
       var delLabel = 'Delete ' + safeTitle;
-      var boardHref = buildBoardPath(b.id, b.activeModule || '', b.title);
+      var boardHref = boardRouteUrl(boardId);
+      var isMruEntry = idx === 0 && activeFilter === 'all' && !searchQuery;
       var perm = b.permission || 'owner';
       var canDel = perm === 'owner' || perm === 'admin' || b.canDelete === true;
       var permLabels = { owner: 'Owner', admin: 'Admin', editor: 'Can Edit', commenter: 'Can Comment', viewer: 'Can View' };
       var sharedTag = b.isShared
         ? ' &bull; <span class="dash-card__role-tag">Shared (' + escapeHtml(permLabels[perm] || perm) + ')</span>'
         : '';
+      var timeLabel = b.lastOpenedAt ? timeAgo(b.lastOpenedAt, 'Opened') : timeAgo(b.updatedAt, 'Edited');
       html +=
-        '<div class="dash-card dash-card--interactive dash-card--tinted" data-board-id="' + safeId + '" style="--dash-tint:' + (tintMap[b.id] || CARD_HUES[0]) + '">' +
+        '<div class="dash-card dash-card--interactive dash-card--tinted' + (isMruEntry ? ' dash-card--mru' : '') + '" data-board-id="' + safeId + '"' + (isMruEntry ? ' data-mru-entry="true"' : '') + ' style="--dash-tint:' + (tintMap[b.id] || CARD_HUES[0]) + '">' +
           '<div class="dash-card__actions">' +
             '<button class="dash-icon-btn ' + starClass + '" data-star-id="' + safeId + '" type="button" aria-pressed="' + (b.starred ? 'true' : 'false') + '" title="' + starLabel + '" aria-label="' + starLabel + '">&#9733;</button>' +
             (canDel ? '<button class="dash-icon-btn dash-icon-btn--del" data-del-id="' + safeId + '" type="button" title="' + delLabel + '" aria-label="' + delLabel + '"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' : '') +
           '</div>' +
           '<a class="dash-card__link" href="' + boardHref + '">' +
             '<p>' + safeTitle + '</p>' +
-            '<span class="dash-card__meta">' + timeAgo(b.updatedAt) + sharedTag + ' &bull; Open in App &rarr;</span>' +
+            '<span class="dash-card__meta">' + timeLabel + sharedTag + ' &bull; Open in App &rarr;</span>' +
           '</a>' +
         '</div>';
     });
@@ -327,10 +364,14 @@
 
   async function loadBoards() {
     try {
-      var res = await fetch('/api/boards');
+      var res = await fetch('/api/boards', { credentials: 'same-origin' });
       if (res.ok) {
         var data = await res.json();
+        if (data.workspaceId) activeWorkspaceId = String(data.workspaceId);
         allBoards = data.boards || [];
+        if (allBoards.length > 0) {
+          saveLastActiveBoardId(allBoards[0]._id || allBoards[0].id, activeWorkspaceId);
+        }
         applyFilterState(parseDashboardRoute(window.location.pathname), false);
       }
     } catch (e) {}
@@ -399,16 +440,21 @@
     var activeId = currentTpl ? currentTpl.id : list[0].id;
     templatesGrid.innerHTML = list.map(function (tpl) {
       var selected = tpl.id === activeId;
-      var previewHtml = tpl.previewSvg ||
-        '<div style="width:100%;height:100%;display:grid;place-items:center;background:#f3f4f6;color:#2563eb;">' + (f.icon || '') + '</div>';
+      var previewHtml = (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.renderTemplatePreview === 'function')
+        ? window.WorkspaceFrameworks.renderTemplatePreview(f.id, tpl, { width: 200, height: 74 })
+        : (tpl.previewSvg || '<div style="width:100%;height:100%;display:grid;place-items:center;background:#f3f4f6;color:#2563eb;">' + (f.icon || '') + '</div>');
+      var badgeText = (window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.getTemplateBadge === 'function')
+        ? window.WorkspaceFrameworks.getTemplateBadge(f.id, tpl)
+        : (tpl.structure || '');
 
       return '<button class="template-pick-card template-pick-card--visual' + (selected ? ' is-selected' : '') + '"' +
-        ' data-suggested-template="' + escapeHtml(tpl.id) + '" type="button" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '" aria-label="' + escapeHtml(tpl.label) + '" title="' + escapeHtml(tpl.label) + '">' +
+        ' data-suggested-template="' + escapeHtml(tpl.id) + '" type="button" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '" aria-label="' + escapeHtml(tpl.label) + '" title="' + escapeHtml(tpl.label + (badgeText ? ' — ' + badgeText : '')) + '">' +
         '<div class="template-pick-card__preview">' +
           previewHtml +
           '<span class="template-pick-card__check" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></span>' +
         '</div>' +
         '<span class="template-pick-card__label">' + escapeHtml(tpl.label) + '</span>' +
+        (badgeText ? '<span class="template-pick-card__meta" style="display:block;font-size:11px;color:#64748b;margin-top:2px;">' + escapeHtml(badgeText) + '</span>' : '') +
       '</button>';
     }).join('');
   }
@@ -717,14 +763,48 @@
   /* The "Start New Collaborative Board" card exists twice: as static markup for
      the first paint, then again inside renderBoards() after the boards load.
      Delegating on the grid keeps one handler for both copies instead of
-     rebinding after every render, and the static href stays as a no-JS fallback. */
+     rebinding after every render, and the static href stays as a no-JS fallback.
+     Keep "Start New Collaborative Board" strictly for creating a brand-new canvas,
+     while the main board entry card immediately routes to the user's MRU board. */
   var boardsGrid = document.getElementById('dash-boards-grid');
   if (boardsGrid) {
     boardsGrid.addEventListener('click', function (e) {
-      var card = e.target.closest('.dash-card--new');
-      if (!card) return;
-      e.preventDefault();
-      openCreateBoardModal('project-planning');
+      if (e.target.closest('[data-star-id], [data-del-id]')) return;
+
+      var newCard = e.target.closest('.dash-card--new');
+      if (newCard) {
+        e.preventDefault();
+        openCreateBoardModal('project-planning');
+        return;
+      }
+
+      var boardCard = e.target.closest('.dash-card--tinted');
+      if (!boardCard) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+
+      var clickedBoardId = boardCard.getAttribute('data-board-id') || '';
+      var isMruCard = boardCard.hasAttribute('data-mru-entry') || !clickedBoardId;
+      if (isMruCard) {
+        if (allBoards.length > 0) {
+          e.preventDefault();
+          var mruId = allBoards[0]._id || allBoards[0].id;
+          saveLastActiveBoardId(mruId, getWorkspaceId());
+          window.location.href = boardRouteUrl(mruId);
+          return;
+        }
+        var cachedId = getLastActiveBoardId(getWorkspaceId());
+        if (cachedId) {
+          e.preventDefault();
+          window.location.href = boardRouteUrl(cachedId);
+          return;
+        }
+      }
+
+      if (clickedBoardId) {
+        e.preventDefault();
+        saveLastActiveBoardId(clickedBoardId, getWorkspaceId());
+        window.location.href = boardRouteUrl(clickedBoardId);
+      }
     });
   }
 
@@ -789,6 +869,9 @@
       if (!data || !data.user) return;
 
       var user = data.user;
+      if (user.activeOrg && user.activeOrg.id) {
+        activeWorkspaceId = String(user.activeOrg.id);
+      }
       var name = user.name || user.email;
 
       var emailEl = document.getElementById('dash-email');

@@ -36,9 +36,18 @@ scripts: /assets/js/template-blueprints.js, /assets/js/workspace-frameworks.js, 
           </button>
           <div class="topbar-ws-dropdown__menu" id="topbar-ws-dropdown-menu" role="menu" hidden></div>
         </div>
+
+        <button class="top-action-btn top-action-btn--history" id="btn-version-history" type="button" title="Version History" aria-label="Open Version History" aria-expanded="false" aria-controls="version-history-drawer">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+          <span>History</span>
+        </button>
       </div>
 
       <div class="quantalflow-topbar__center">
+        <button class="top-action-btn top-action-btn--checkpoint" id="btn-save-checkpoint" type="button" title="Save Checkpoint (Ctrl+S / Cmd+S)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span>Save Checkpoint</span>
+        </button>
         <button class="top-action-btn top-action-btn--ai" id="btn-ai" type="button" title="Open QuantalFlow AI Studio (DeepSeek)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
           <span>QuantalFlow AI</span>
@@ -853,6 +862,7 @@ scripts: /assets/js/template-blueprints.js, /assets/js/workspace-frameworks.js, 
         <div class="shortcut-row"><span>Duplicate Selected</span><kbd>Ctrl + D</kbd></div>
         <div class="shortcut-row"><span>Delete Selected</span><kbd>Del / Backspace</kbd></div>
         <div class="shortcut-row"><span>Undo / Redo</span><kbd>Ctrl + Z</kbd> / <kbd>Ctrl + Y</kbd></div>
+        <div class="shortcut-row"><span>Save Checkpoint</span><kbd>Ctrl + S</kbd></div>
         <div class="shortcut-row"><span>Toggle Minimap</span><kbd>M</kbd></div>
       </div>
       <div style="display:flex; justify-content:flex-end; margin-top:18px;">
@@ -860,3 +870,29 @@ scripts: /assets/js/template-blueprints.js, /assets/js/workspace-frameworks.js, 
       </div>
     </div>
   </div>
+
+  <!-- Version History Slide-Over Drawer -->
+  <div class="vh-scrim" id="version-history-scrim" aria-hidden="true"></div>
+  <aside class="vh-drawer" id="version-history-drawer" role="dialog" aria-modal="true" aria-labelledby="vh-drawer-title" aria-hidden="true">
+    <div class="vh-drawer__head">
+      <div class="vh-drawer__title-wrap">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+        <div>
+          <h3 id="vh-drawer-title">Version History</h3>
+          <p class="vh-drawer__sub">Auto-save runs continuously. Save checkpoints to mark milestones.</p>
+        </div>
+      </div>
+      <button class="vh-drawer__close" id="vh-close-btn" type="button" aria-label="Close Version History">&times;</button>
+    </div>
+
+    <form class="vh-create" id="vh-create-form" autocomplete="off">
+      <input class="vh-create__input" id="vh-label-input" type="text" maxlength="100" placeholder="Optional milestone label (e.g. Pre-review)…" aria-label="Checkpoint label" />
+      <button class="vh-create__btn" id="vh-save-btn" type="submit">Save Checkpoint</button>
+    </form>
+
+    <div class="vh-drawer__body">
+      <div class="vh-list" id="vh-list" aria-live="polite">
+        <div class="vh-empty">No checkpoints saved yet. Press <kbd>Ctrl+S</kbd> or click <strong>Save Checkpoint</strong> to create your first milestone.</div>
+      </div>
+    </div>
+  </aside>

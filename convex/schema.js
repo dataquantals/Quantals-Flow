@@ -81,6 +81,27 @@ export default defineSchema({
     .index('by_user', ['userId'])
     .index('by_updated_at', ['updatedAt']),
 
+  boardVersions: defineTable({
+    versionId: v.string(),
+    boardId: v.string(),
+    userId: v.optional(v.string()),
+    label: v.string(),
+    snapshotData: v.string(),
+    createdBy: v.string(),
+    createdAt: v.number()
+  })
+    .index('by_board_id', ['boardId'])
+    .index('by_board_created', ['boardId', 'createdAt']),
+
+  userBoardActivity: defineTable({
+    userId: v.string(),
+    workspaceId: v.string(),
+    boardId: v.string(),
+    lastOpenedAt: v.number()
+  })
+    .index('by_user_workspace_lastOpened', ['userId', 'workspaceId', 'lastOpenedAt'])
+    .index('by_user_board', ['userId', 'boardId']),
+
   /* ------------------------------------------------------------------ *
    * Project Planning workspace (one row per board, plus one collection
    * per plan section). Mirrors SQLite `project_plans` and the browser
@@ -215,7 +236,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_user', ['userId'])
-    .index('by_user_qno', ['userId', 'quotationNumber']),
+    .index('by_user_qno', ['userId', 'quotationNumber'])
+    .index('by_user_updated', ['userId', 'updatedAt']),
 
   quotationItems: defineTable({
     userId: v.string(),
@@ -229,7 +251,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_user', ['userId'])
-    .index('by_user_qno', ['userId', 'quotationNumber']),
+    .index('by_user_qno', ['userId', 'quotationNumber'])
+    .index('by_user_updated', ['userId', 'updatedAt']),
 
   /* ================================================================== *
    * Invoices (header document + individual line items)
@@ -273,7 +296,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_user', ['userId'])
-    .index('by_user_ino', ['userId', 'invoiceNumber']),
+    .index('by_user_ino', ['userId', 'invoiceNumber'])
+    .index('by_user_updated', ['userId', 'updatedAt']),
 
   invoiceItems: defineTable({
     userId: v.string(),
@@ -287,7 +311,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_user', ['userId'])
-    .index('by_user_ino', ['userId', 'invoiceNumber']),
+    .index('by_user_ino', ['userId', 'invoiceNumber'])
+    .index('by_user_updated', ['userId', 'updatedAt']),
 
   /* ================================================================== *
    * Receipts (header document + individual line items)
@@ -331,7 +356,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_user', ['userId'])
-    .index('by_user_rno', ['userId', 'receiptNumber']),
+    .index('by_user_rno', ['userId', 'receiptNumber'])
+    .index('by_user_updated', ['userId', 'updatedAt']),
 
   receiptItems: defineTable({
     userId: v.string(),
@@ -345,7 +371,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_user', ['userId'])
-    .index('by_user_rno', ['userId', 'receiptNumber']),
+    .index('by_user_rno', ['userId', 'receiptNumber'])
+    .index('by_user_updated', ['userId', 'updatedAt']),
 
   /* ================================================================== *
    * Note Pad (typed & drawn notes per user)
@@ -801,7 +828,8 @@ export default defineSchema({
     updatedAt: v.number()
   })
     .index('by_userId', ['userId'])
-    .index('by_user_todo', ['userId', 'todoId']),
+    .index('by_user_todo', ['userId', 'todoId'])
+    .index('by_user_done', ['userId', 'done']),
 
   userTodoSettings: defineTable({
     userId: v.string(),
@@ -810,5 +838,72 @@ export default defineSchema({
     pomoJson: v.string(),
     updatedAt: v.number()
   })
-    .index('by_userId', ['userId'])
+    .index('by_userId', ['userId']),
+
+  /* ------------------------------------------------------------------ *
+   * Organisational Memory Engine (per-org validated knowledge records)
+   * ------------------------------------------------------------------ */
+  orgMemoryRecords: defineTable({
+    recordId: v.string(),
+    orgId: v.string(),
+    userId: v.string(),
+    type: v.union(
+      v.literal('decision'),
+      v.literal('lesson'),
+      v.literal('pattern'),
+      v.literal('risk'),
+      v.literal('playbook'),
+      v.literal('milestone'),
+      v.literal('fact'),
+      v.literal('process'),
+      v.literal('context')
+    ),
+    status: v.union(
+      v.literal('draft'),
+      v.literal('candidate'),
+      v.literal('validated'),
+      v.literal('archived')
+    ),
+    title: v.string(),
+    summary: v.string(),
+    evidenceJson: v.string(),
+    tags: v.array(v.string()),
+    confidence: v.number(),
+    source: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_org', ['orgId'])
+    .index('by_org_record', ['orgId', 'recordId'])
+    .index('by_org_status', ['orgId', 'status']),
+
+  orgMemorySettings: defineTable({
+    orgId: v.string(),
+    evidenceThreshold: v.number(),
+    autoSynthesize: v.boolean(),
+    updatedBy: v.string(),
+    updatedAt: v.number()
+  })
+    .index('by_org', ['orgId']),
+
+  /* ------------------------------------------------------------------ *
+   * Board Collaboration & Access Control
+   * ------------------------------------------------------------------ */
+  boardMembers: defineTable({
+    boardId: v.string(),
+    userId: v.string(),
+    email: v.string(),
+    role: v.union(
+      v.literal('owner'),
+      v.literal('editor'),
+      v.literal('commenter'),
+      v.literal('viewer')
+    ),
+    invitedBy: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number()
+  })
+    .index('by_board', ['boardId'])
+    .index('by_user', ['userId'])
+    .index('by_board_user', ['boardId', 'userId'])
 });

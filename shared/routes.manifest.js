@@ -70,6 +70,13 @@ export const WORKSPACE_ROUTES = [
 
   // Dynamic Canvas / Project OS routes (rendered by app/index.html)
   {
+    id: 'board.detail',
+    pattern: '/board/:boardId/',
+    shell: 'app',
+    auth: false,
+    params: { boardId: 'id' }
+  },
+  {
     id: 'app.board',
     pattern: '/app/:boardId/',
     shell: 'app',

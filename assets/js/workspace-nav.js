@@ -522,10 +522,14 @@
     var activeId = wsModalState.selectedTemplateId || '';
     grid.innerHTML = cards.map(function (tpl) {
       var selected = (tpl.id || '') === activeId;
-      var preview = tpl.previewSvg ||
-        ('<div style="width:100%;height:100%;display:grid;place-items:center;background:' + meta.tint + ';color:' + meta.ink + ';">' + meta.icon + '</div>');
+      var preview = (tpl.id && window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.renderTemplatePreview === 'function')
+        ? window.WorkspaceFrameworks.renderTemplatePreview(modKey, tpl, { width: 200, height: 74 })
+        : (tpl.previewSvg || ('<div style="width:100%;height:100%;display:grid;place-items:center;background:' + meta.tint + ';color:' + meta.ink + ';">' + meta.icon + '</div>'));
       var tagHtml = tpl.tag ? ('<span class="qf-ws-tpl-card__tag">' + escapeModalHtml(tpl.tag) + '</span>') : '';
-      var metaHtml = tpl.structure ? ('<span class="qf-ws-tpl-card__meta">' + escapeModalHtml(tpl.structure) + '</span>') : '';
+      var badgeText = (tpl.id && window.WorkspaceFrameworks && typeof window.WorkspaceFrameworks.getTemplateBadge === 'function')
+        ? window.WorkspaceFrameworks.getTemplateBadge(modKey, tpl)
+        : (tpl.structure || '');
+      var metaHtml = badgeText ? ('<span class="qf-ws-tpl-card__meta">' + escapeModalHtml(badgeText) + '</span>') : '';
 
       return '<button class="qf-ws-tpl-card' + (selected ? ' is-selected' : '') + '"' +
         ' data-qf-ws-template="' + escapeModalHtml(tpl.id || '') + '" type="button" role="radio" aria-checked="' + (selected ? 'true' : 'false') + '" title="' + escapeModalHtml(tpl.label) + '">' +

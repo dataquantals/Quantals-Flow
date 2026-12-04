@@ -1,5 +1,5 @@
 import { mutation, query } from './_generated/server.js';
-import { v } from 'convex/values';
+import { v, ConvexError } from 'convex/values';
 import { requireUser } from './authHelpers';
 
 /** Retrieve the authenticated user's Leaf workspace (spaces + pages). */
@@ -65,10 +65,17 @@ export const saveWorkspace = mutation({
     const userId = requireUser(args);
     const now = args.updatedAt || Date.now();
 
-    let parsedSpaces = {};
-    let parsedPages = {};
-    try { parsedSpaces = JSON.parse(args.spacesJson || '{}') || {}; } catch {}
-    try { parsedPages = JSON.parse(args.pagesJson || '{}') || {}; } catch {}
+    let parsedSpaces;
+    let parsedPages;
+    try {
+      parsedSpaces = JSON.parse(args.spacesJson || '{}');
+      parsedPages = JSON.parse(args.pagesJson || '{}');
+      if (!parsedSpaces || typeof parsedSpaces !== 'object' || !parsedPages || typeof parsedPages !== 'object') {
+        throw new Error('Expected JSON objects');
+      }
+    } catch {
+      throw new ConvexError('Invalid Leaf workspace JSON; refusing to overwrite existing pages');
+    }
 
     const spaceCount = Object.keys(parsedSpaces).length;
     const pageEntries = Object.entries(parsedPages);
@@ -106,11 +113,12 @@ export const saveWorkspace = mutation({
 
     for (const [pageId, page] of pageEntries) {
       if (!page || typeof page !== 'object') continue;
-      activeIds.add(pageId);
+      const canonicalPageId = String(page.id || pageId);
+      activeIds.add(canonicalPageId);
       const updatedMs = page.updated ? new Date(page.updated).getTime() : now;
       const rowDoc = {
         userId,
-        pageId: String(page.id || pageId),
+        pageId: canonicalPageId,
         spaceId: String(page.space || 'ws'),
         parentId: page.parent ? String(page.parent) : undefined,
         title: String(page.title || 'Untitled').slice(0, 200),
@@ -121,7 +129,7 @@ export const saveWorkspace = mutation({
         starred: Boolean(page.star),
         updatedAt: Number.isFinite(updatedMs) ? updatedMs : now
       };
-      const prev = byPageId.get(pageId);
+      const prev = byPageId.get(canonicalPageId);
       if (prev) {
         // Skip redundant Convex DB writes for untouched pages
         const unchanged =
@@ -162,11 +170,14 @@ export const patchPage = mutation({
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
+    if (args.pageId === '__proto__' || args.pageId === 'constructor' || args.pageId === 'prototype') {
+      throw new ConvexError('Invalid pageId');
+    }
     const now = args.updatedAt || Date.now();
     let page = null;
     try { page = JSON.parse(args.pageJson || 'null'); } catch {}
     if (!page || typeof page !== 'object') {
-      throw new Error('Invalid pageJson');
+      throw new ConvexError('Invalid pageJson');
     }
 
     const existing = await ctx.db
@@ -202,11 +213,10 @@ export const patchPage = mutation({
       updatedAt: Number.isFinite(updatedMs) ? updatedMs : now
     };
 
-    const existingRows = await ctx.db
+    const prev = await ctx.db
       .query('leafPages')
-      .withIndex('by_user', (q) => q.eq('userId', userId))
-      .collect();
-    const prev = existingRows.find((r) => r.pageId === args.pageId);
+      .withIndex('by_user_page', (q) => q.eq('userId', userId).eq('pageId', rowDoc.pageId))
+      .first();
     if (prev) await ctx.db.patch(prev._id, rowDoc);
     else await ctx.db.insert('leafPages', rowDoc);
 

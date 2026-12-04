@@ -1,5 +1,5 @@
 import { mutation, query } from './_generated/server.js';
-import { v } from 'convex/values';
+import { v, ConvexError } from 'convex/values';
 import { requireUser } from './authHelpers';
 
 const toStr = (val, fallback = '') => (val === undefined || val === null ? fallback : String(val));
@@ -125,11 +125,14 @@ export const saveWorkspace = mutation({
     const userId = requireUser(args);
     const now = args.updatedAt || Date.now();
 
-    let data = {};
+    let data;
     try {
-      data = JSON.parse(args.dataJson || '{}') || {};
+      data = JSON.parse(args.dataJson || '{}');
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('Expected JSON object');
+      }
     } catch {
-      data = {};
+      throw new ConvexError('Invalid CRM dataJson payload; refusing to overwrite existing records');
     }
 
     const notesMap = (data.notes && typeof data.notes === 'object') ? data.notes : {};

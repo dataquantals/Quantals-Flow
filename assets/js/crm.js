@@ -781,12 +781,21 @@
         var aud = db.contacts.filter(function (x) { return !c.tag || (x.tags || []).indexOf(c.tag) !== -1; });
         if (!aud.length) return toast('No contacts match the audience tag');
         aud.forEach(function (x) { deliver(x.id, c.channel, fill(c.body, x)); });
-        c.sent = aud.length; c.opened = Math.round(aud.length * 0.55); c.clicked = Math.round(aud.length * 0.2); c.status = 'Sent';
+        c.sent = aud.length; c.opened = 0; c.clicked = 0; c.status = 'Sent';
         log('Campaign "' + c.name + '" sent to ' + aud.length + ' contacts');
-        afterChange(); toast('Sent to ' + aud.length + ' contacts');
+        afterChange(); toast('Logged campaign for ' + aud.length + ' contacts');
       },
       'del-camp': function (el) {
-        db.campaigns = db.campaigns.filter(function (x) { return x.id !== el.dataset.id; }); afterChange();
+        var id = el.dataset.id;
+        var confirmFn = window.QFDialog && window.QFDialog.confirm
+          ? window.QFDialog.confirm({ title: 'Delete campaign?', message: 'This campaign will be permanently removed.', confirmLabel: 'Delete', tone: 'danger' })
+          : Promise.resolve(true);
+        confirmFn.then(function (ok) {
+          if (!ok) return;
+          db.campaigns = db.campaigns.filter(function (x) { return x.id !== id; });
+          afterChange();
+          toast('Campaign deleted');
+        });
       }
     };
 

@@ -1471,7 +1471,7 @@
     var tw = function (w) { return Math.max(4, +(w * scale).toFixed(1)); };
 
     var posMap = {};
-    var svg = ['<svg viewBox="0 0 240 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">'];
+    var svg = ['<svg viewBox="0 0 240 170" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">'];
     svg.push('<rect width="240" height="170" fill="#ffffff"/>');
 
     bp.frames.forEach(function (f) {
@@ -1570,6 +1570,281 @@
     };
   }
 
+  /* ---------- Canonical Canvas Graph Stats & 1:1 Dynamic SVG Preview ---------- */
+  function computeGraphStats(graph) {
+    var g = graph || {};
+    var items = Array.isArray(g.items) ? g.items : [];
+    var connectors = Array.isArray(g.connectors) ? g.connectors : [];
+    var wb = g.whiteboardState && Array.isArray(g.whiteboardState.objects) ? g.whiteboardState : null;
+    var plan = g.plan && (Array.isArray(g.plan.phases) || Array.isArray(g.plan.wbsPhases)) ? g.plan : null;
+
+    if (plan) {
+      var phaseList = Array.isArray(plan.wbsPhases) ? plan.wbsPhases : (Array.isArray(plan.phases) ? plan.phases : []);
+      var phaseCount = phaseList.length;
+      var taskCount = Array.isArray(plan.tasks) ? plan.tasks.length : 0;
+      if (phaseCount === 0 && taskCount === 0) {
+        return { nodes: 0, edges: 0, frames: 0, badge: 'Blank Project Plan' };
+      }
+      return {
+        nodes: taskCount,
+        edges: phaseCount,
+        frames: phaseCount,
+        badge: phaseCount + ' Phase' + (phaseCount === 1 ? '' : 's') + ' \u2022 ' + taskCount + ' Task' + (taskCount === 1 ? '' : 's')
+      };
+    }
+
+    if (wb) {
+      var wbNodes = wb.objects.filter(function (o) {
+        return o && o.type !== 'section' && o.type !== 'swimlane' && o.type !== 'frame';
+      });
+      var wbFrames = wb.objects.filter(function (o) {
+        return o && (o.type === 'section' || o.type === 'swimlane' || o.type === 'frame');
+      });
+      var wbLinks = Array.isArray(wb.links) ? wb.links : [];
+      if (wbNodes.length === 0 && wbFrames.length === 0) {
+        return { nodes: 0, edges: 0, frames: 0, badge: 'Blank Canvas' };
+      }
+      return {
+        nodes: wbNodes.length,
+        edges: wbLinks.length,
+        frames: wbFrames.length,
+        badge: wbNodes.length + ' Node' + (wbNodes.length === 1 ? '' : 's') + ' \u2022 ' + wbLinks.length + ' Connection' + (wbLinks.length === 1 ? '' : 's')
+      };
+    }
+
+    var visualNodes = items.filter(function (it) {
+      return it && it.type !== 'frame' && it.type !== 'text';
+    });
+    var frameItems = items.filter(function (it) { return it && it.type === 'frame'; });
+    if (visualNodes.length === 0 && frameItems.length === 0) {
+      return { nodes: 0, edges: 0, frames: 0, badge: 'Blank Canvas' };
+    }
+    return {
+      nodes: visualNodes.length,
+      edges: connectors.length,
+      frames: frameItems.length,
+      badge: visualNodes.length + ' Node' + (visualNodes.length === 1 ? '' : 's') + ' \u2022 ' + connectors.length + ' Connection' + (connectors.length === 1 ? '' : 's')
+    };
+  }
+
+  function renderCanvasGraphPreviewSvg(graph, opts) {
+    var g = graph || {};
+    var o = opts || {};
+    var vw = Number(o.width) || 240;
+    var vh = Number(o.height) || 140;
+    var pad = 10;
+
+    // 1. Project Planning canonical plan projection
+    if (g.plan && (Array.isArray(g.plan.phases) || Array.isArray(g.plan.wbsPhases))) {
+      var phases = Array.isArray(g.plan.wbsPhases) ? g.plan.wbsPhases : (Array.isArray(g.plan.phases) ? g.plan.phases : []);
+      var tasks = Array.isArray(g.plan.tasks) ? g.plan.tasks : [];
+      if (!phases.length && !tasks.length) {
+        return '<svg viewBox="0 0 ' + vw + ' ' + vh + '" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">' +
+          '<rect width="' + vw + '" height="' + vh + '" fill="#f8fafc"/>' +
+          '<rect x="16" y="16" width="' + (vw - 32) + '" height="' + (vh - 32) + '" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="4 4"/>' +
+          '<path d="M' + (vw / 2) + ' ' + (vh / 2 - 9) + ' v18 M' + (vw / 2 - 9) + ' ' + (vh / 2) + ' h18" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>' +
+          '</svg>';
+      }
+      var pSvg = ['<svg viewBox="0 0 ' + vw + ' ' + vh + '" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">'];
+      pSvg.push('<rect width="' + vw + '" height="' + vh + '" fill="#ffffff"/>');
+      var maxRows = Math.min(6, Math.max(tasks.length, phases.length));
+      var rowH = (vh - 28) / Math.max(1, maxRows);
+      var barAreaX = 56;
+      var barAreaW = vw - barAreaX - 12;
+      var maxEnd = 20;
+      tasks.forEach(function (t) {
+        var end = (Number(t.startDay) || 1) + (Number(t.durationDays) || 4);
+        if (end > maxEnd) maxEnd = end;
+      });
+      var phaseColors = ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#db2777'];
+      for (var gi = 0; gi < 5; gi++) {
+        var gx = +(barAreaX + (barAreaW * gi) / 4).toFixed(1);
+        pSvg.push('<line x1="' + gx + '" y1="12" x2="' + gx + '" y2="' + (vh - 12) + '" stroke="#eef2f6" stroke-width="1"/>');
+      }
+      var rowsToDraw = tasks.length ? tasks.slice(0, maxRows) : phases.slice(0, maxRows);
+      rowsToDraw.forEach(function (item, idx) {
+        var ry = +(16 + idx * rowH).toFixed(1);
+        var bh = Math.max(6, Math.min(12, +(rowH * 0.56).toFixed(1)));
+        var col = phaseColors[idx % phaseColors.length];
+        pSvg.push('<rect x="10" y="' + (ry + 2) + '" width="38" height="4" rx="2" fill="#cbd5e1"/>');
+        var sDay = Number(item.startDay) || (1 + idx * 3);
+        var dur = Number(item.durationDays) || 5;
+        var bx = +(barAreaX + ((sDay - 1) / maxEnd) * barAreaW).toFixed(1);
+        var bw = Math.max(14, +((dur / maxEnd) * barAreaW).toFixed(1));
+        if (bx + bw > vw - 10) bw = Math.max(10, vw - 10 - bx);
+        pSvg.push('<rect x="' + bx + '" y="' + ry + '" width="' + bw + '" height="' + bh + '" rx="3" fill="' + col + '"/>');
+      });
+      pSvg.push('</svg>');
+      return pSvg.join('');
+    }
+
+    // 2. Collect canonical frames, nodes, and edges from either whiteboardState or canvas items/connectors
+    var rawFrames = [];
+    var rawNodes = [];
+    var rawEdges = [];
+
+    if (g.whiteboardState && Array.isArray(g.whiteboardState.objects) && g.whiteboardState.objects.length) {
+      g.whiteboardState.objects.forEach(function (obj) {
+        if (!obj) return;
+        var x = Number(obj.x) || 0;
+        var y = Number(obj.y) || 0;
+        var w = Number(obj.w) || 180;
+        var h = Number(obj.h) || 70;
+        if (obj.type === 'section' || obj.type === 'swimlane' || obj.type === 'frame') {
+          rawFrames.push({ id: obj.id, x: x, y: y, w: w, h: h, bg: obj.bg || '#f8fafc', kind: obj.type });
+        } else {
+          var tone = resolveTone(obj.color || obj.borderColor || obj.bg || 'blue');
+          rawNodes.push({
+            id: obj.id,
+            x: x, y: y, w: w, h: h,
+            role: obj.type === 'sticky' ? 'sticky' : (obj.type === 'text' ? 'text' : 'shape'),
+            shapeType: obj.shapeType || (obj.type === 'sticky' ? 'rect' : 'round'),
+            fill: obj.bg || (obj.type === 'sticky' ? tone.wbSticky : '#ffffff'),
+            stroke: obj.borderColor || tone.hex,
+            filled: Boolean(obj.bg && obj.bg !== '#ffffff' && obj.bg !== '#fff' && obj.type !== 'sticky')
+          });
+        }
+      });
+      (g.whiteboardState.links || []).forEach(function (lk) {
+        if (lk && lk.fromId && lk.toId) {
+          rawEdges.push({ fromId: lk.fromId, toId: lk.toId, routing: lk.routing || 'elbow', color: lk.color || '#64748b' });
+        }
+      });
+    } else {
+      var items = Array.isArray(g.items) ? g.items : [];
+      var conns = Array.isArray(g.connectors) ? g.connectors : [];
+      items.forEach(function (it) {
+        if (!it) return;
+        var x = Number(it.x) || 0;
+        var y = Number(it.y) || 0;
+        var isSticky = it.type === 'sticky';
+        var isFrame = it.type === 'frame';
+        var isText = it.type === 'text';
+        var w = Number(it.w) || (isFrame ? 900 : isSticky ? 180 : isText ? 120 : 165);
+        var h = Number(it.h) || (isFrame ? 460 : isSticky ? 120 : isText ? 26 : (it.shapeType === 'diamond' ? 110 : 54));
+        if (isFrame) {
+          rawFrames.push({ id: it.id, x: x, y: y, w: w, h: h, bg: '#f8fafc', kind: 'section' });
+        } else {
+          var tone = resolveTone(it.color || 'blue');
+          var isRoot = Boolean(it.isRoot || (typeof it.text === 'string' && it.text.indexOf('<strong>') !== -1));
+          rawNodes.push({
+            id: it.id,
+            x: x, y: y, w: w, h: h,
+            role: isSticky ? 'sticky' : (isText ? 'text' : 'shape'),
+            shapeType: it.shapeType || (isSticky ? 'rect' : 'round'),
+            fill: isSticky ? tone.wbSticky : (isRoot ? tone.hex : (it.color === 'white' ? '#ffffff' : tone.fill)),
+            stroke: tone.hex,
+            filled: !isSticky && !isText && isRoot
+          });
+        }
+      });
+      conns.forEach(function (c) {
+        if (c && c.fromId && c.toId) {
+          rawEdges.push({ fromId: c.fromId, toId: c.toId, routing: c.routing || 'curved', color: c.color || '#64748b' });
+        }
+      });
+    }
+
+    if (!rawFrames.length && !rawNodes.length) {
+      return '<svg viewBox="0 0 ' + vw + ' ' + vh + '" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">' +
+        '<rect width="' + vw + '" height="' + vh + '" fill="#f8fafc"/>' +
+        '<rect x="16" y="16" width="' + (vw - 32) + '" height="' + (vh - 32) + '" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="4 4"/>' +
+        '<path d="M' + (vw / 2) + ' ' + (vh / 2 - 9) + ' v18 M' + (vw / 2 - 9) + ' ' + (vh / 2) + ' h18" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>' +
+        '</svg>';
+    }
+
+    // Compute exact bounding box over nodes (and frames if no nodes)
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var boundSource = rawNodes.length ? rawNodes : rawFrames;
+    boundSource.forEach(function (el) {
+      if (el.x < minX) minX = el.x;
+      if (el.y < minY) minY = el.y;
+      if (el.x + el.w > maxX) maxX = el.x + el.w;
+      if (el.y + el.h > maxY) maxY = el.y + el.h;
+    });
+    // Include frames gently if they don't dwarf the nodes
+    rawFrames.forEach(function (f) {
+      if (f.x < minX) minX = f.x;
+      if (f.y < minY) minY = f.y;
+      if (f.x + f.w > maxX) maxX = f.x + f.w;
+      if (f.y + f.h > maxY) maxY = f.y + f.h;
+    });
+    var bw = Math.max(120, maxX - minX);
+    var bh = Math.max(80, maxY - minY);
+    var scale = Math.min((vw - pad * 2) / bw, (vh - pad * 2) / bh);
+    var ox = pad + ((vw - pad * 2) - bw * scale) / 2;
+    var oy = pad + ((vh - pad * 2) - bh * scale) / 2;
+    var tx = function (x) { return +(ox + (x - minX) * scale).toFixed(1); };
+    var ty = function (y) { return +(oy + (y - minY) * scale).toFixed(1); };
+    var ts = function (v) { return Math.max(3, +(v * scale).toFixed(1)); };
+
+    var posMap = {};
+    var svg = ['<svg viewBox="0 0 ' + vw + ' ' + vh + '" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">'];
+    svg.push('<rect width="' + vw + '" height="' + vh + '" fill="#ffffff"/>');
+
+    rawFrames.forEach(function (f) {
+      var x = tx(f.x), y = ty(f.y), w = ts(f.w), h = ts(f.h);
+      posMap[f.id] = { x: x, y: y, w: w, h: h };
+      var fill = f.bg && String(f.bg).indexOf('#') === 0 ? f.bg : '#f8fafc';
+      svg.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="4" fill="' + fill + '" stroke="#e2e8f0" stroke-width="1"/>');
+    });
+
+    rawNodes.forEach(function (n) {
+      posMap[n.id] = { x: tx(n.x), y: ty(n.y), w: ts(n.w), h: ts(n.h) };
+    });
+
+    rawEdges.forEach(function (e) {
+      var a = posMap[e.fromId];
+      var bNode = posMap[e.toId];
+      if (!a || !bNode) return;
+      var x1 = +(a.x + a.w / 2).toFixed(1);
+      var y1 = +(a.y + a.h / 2).toFixed(1);
+      var x2 = +(bNode.x + bNode.w / 2).toFixed(1);
+      var y2 = +(bNode.y + bNode.h / 2).toFixed(1);
+      var col = e.color || '#64748b';
+      if (e.routing === 'curved') {
+        var mx = +((x1 + x2) / 2).toFixed(1);
+        svg.push('<path d="M' + x1 + ' ' + y1 + ' C ' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + '" fill="none" stroke="' + col + '" stroke-opacity="0.7" stroke-width="1.3"/>');
+      } else if (e.routing === 'elbow') {
+        var ex = +((x1 + x2) / 2).toFixed(1);
+        svg.push('<path d="M' + x1 + ' ' + y1 + ' L ' + ex + ' ' + y1 + ' L ' + ex + ' ' + y2 + ' L ' + x2 + ' ' + y2 + '" fill="none" stroke="' + col + '" stroke-opacity="0.7" stroke-width="1.2"/>');
+      } else {
+        svg.push('<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + col + '" stroke-opacity="0.7" stroke-width="1.2"/>');
+      }
+    });
+
+    rawNodes.forEach(function (n) {
+      var p = posMap[n.id];
+      if (n.role === 'text') {
+        svg.push('<rect x="' + p.x + '" y="' + (p.y + Math.max(1, p.h / 2 - 2)) + '" width="' + Math.min(p.w, 34) + '" height="3.5" rx="1.5" fill="#64748b"/>');
+        return;
+      }
+      var lineCol = n.filled ? '#ffffff' : (n.stroke || '#64748b');
+      var lineOp = n.filled ? '0.82' : '0.55';
+      if (n.shapeType === 'diamond') {
+        var cx = +(p.x + p.w / 2).toFixed(1), cy = +(p.y + p.h / 2).toFixed(1);
+        svg.push('<polygon points="' + cx + ',' + p.y + ' ' + (p.x + p.w) + ',' + cy + ' ' + cx + ',' + (p.y + p.h) + ' ' + p.x + ',' + cy + '" fill="' + n.fill + '" stroke="' + n.stroke + '" stroke-width="1.2"/>');
+      } else if (n.shapeType === 'circle') {
+        var rx = +(p.w / 2).toFixed(1), ry = +(p.h / 2).toFixed(1);
+        svg.push('<ellipse cx="' + +(p.x + rx).toFixed(1) + '" cy="' + +(p.y + ry).toFixed(1) + '" rx="' + rx + '" ry="' + ry + '" fill="' + n.fill + '" stroke="' + n.stroke + '" stroke-width="1.2"/>');
+      } else {
+        var rad = (n.shapeType === 'pill' || n.shapeType === 'round' || n.shapeType === 'terminator')
+          ? Math.min(6, +(p.h / 2).toFixed(1))
+          : (n.role === 'sticky' ? 2.5 : 3.5);
+        svg.push('<rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '" rx="' + rad + '" fill="' + n.fill + '" stroke="' + n.stroke + '" stroke-opacity="' + (n.role === 'sticky' ? '0.5' : '0.9') + '" stroke-width="1.1"/>');
+      }
+      if (p.w > 12 && p.h > 6) {
+        var barW = Math.max(6, +(p.w * 0.56).toFixed(1));
+        var bx = +(p.x + (p.w - barW) / 2).toFixed(1);
+        var by = +(p.y + p.h / 2 - 1.2).toFixed(1);
+        svg.push('<rect x="' + bx + '" y="' + by + '" width="' + barW + '" height="2.4" rx="1.2" fill="' + lineCol + '" fill-opacity="' + lineOp + '"/>');
+      }
+    });
+
+    svg.push('</svg>');
+    return svg.join('');
+  }
+
   window.QFTemplateBlueprints = {
     compile: compile,
     buildWorkspaceBundle: buildWorkspaceBundle,
@@ -1577,6 +1852,8 @@
     toCanvasState: toCanvasState,
     toDocumentHtml: toDocumentHtml,
     renderPreviewSvg: renderPreviewSvg,
+    renderCanvasGraphPreviewSvg: renderCanvasGraphPreviewSvg,
+    computeGraphStats: computeGraphStats,
     createBlankWhiteboardState: createBlankWhiteboardState,
     describeIncluded: function (tpl) {
       var bp = compile(tpl);

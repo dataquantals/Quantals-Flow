@@ -1,5 +1,5 @@
 import { mutation, query } from './_generated/server.js';
-import { v } from 'convex/values';
+import { v, ConvexError } from 'convex/values';
 import { requireUser } from './authHelpers';
 
 function toNum(v) {
@@ -70,11 +70,12 @@ export const upsertQuotation = mutation({
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
-    let qData = {};
+    let qData;
     try {
-      qData = JSON.parse(args.quotationJson || '{}') || {};
+      qData = JSON.parse(args.quotationJson || '{}');
+      if (!qData || typeof qData !== 'object' || Array.isArray(qData)) throw new Error('Expected JSON object');
     } catch {
-      qData = {};
+      throw new ConvexError('Invalid quotationJson payload; refusing to overwrite existing quotation');
     }
 
     const qno = toStr(qData.qno || '000001').trim() || '000001';

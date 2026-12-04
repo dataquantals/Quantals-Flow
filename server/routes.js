@@ -35,10 +35,14 @@ import {
 } from './auth.js';
 import {
   listBoards,
+  recordBoardAccess,
   getBoardById,
   findBoardBySlug,
   upsertBoard,
   removeBoard,
+  listBoardVersions,
+  createBoardVersion,
+  getBoardVersion,
   hydrateUserBoardsFromConvex,
   hydrateBoardFromConvex,
   hydrateUserFilesAndFoldersFromConvex,
@@ -386,32 +390,6 @@ export function createApi(limiter) {
       // take a similar amount of time (avoids user enumeration by timing).
       let stored = user ? user.password_hash : 'scrypt$16384$8$1$AAAA$AAAA';
       let ok = await verifyPassword(password, stored);
-
-      // For seeded accounts in non-test environments, accept the seeded '12345678' / '123456' hashes and original registration hash
-      if (user && !ok && !config.isTest) {
-        const seededEmails = new Set([
-          'dataquantals@gmail.com',
-          'mumbarich3@gmail.com',
-          'dataqauntals@gmail.com',
-          'mumbarich@gmail.com'
-        ]);
-        if (seededEmails.has(String(user.email || '').toLowerCase())) {
-          if (password === '12345678' || password === '123456') {
-            ok = true;
-          } else {
-            const fallbackHashes = [
-              'scrypt$16384$8$1$CO5QdVMR0vj5W9msSvj3pw$AhT51UQkmP3kKuGqIwg6RyStyurtk4LGqxR645rNwPgT-nGvrcRSQQvFmnvgVXwdaFNjZHq2rpO8bJ8g-TETug',
-              'scrypt$16384$8$1$HKtejCl2A8vXaVDN2iLkwg$8Fez7w2QoIzqRmo_uPY5cRQFVyv1VJ5d_GRwdx92iaQkvOT75ijl5kIHJoXa2EdhIJeBX2PP7wwVSK7VSS3a1Q'
-            ];
-            for (const fh of fallbackHashes) {
-              if (await verifyPassword(password, fh)) {
-                ok = true;
-                break;
-              }
-            }
-          }
-        }
-      }
 
       if (user && !ok && !config.isTest) {
         try {
@@ -836,23 +814,26 @@ export function createApi(limiter) {
 
     /** GET /api/convex/status */
     async convexStatus(req, res) {
-      const status = await checkConvexConnection();
       const user = await auth(req, res);
-      if (user) {
-        await hydrateUserBoardsFromConvex(user.id);
-      }
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      const status = await checkConvexConnection();
+      await hydrateUserBoardsFromConvex(user.id);
+      const isAdmin = String(user.role || '').toLowerCase() === 'admin';
       return sendJson(res, 200, {
-        ...status,
+        connected: Boolean(status.connected),
+        latencyMs: status.latencyMs ?? null,
+        ...(isAdmin ? status : {}),
         authProvider: 'convex',
-        // Only ever the caller's own boards; anonymous callers get no count.
-        localBoardCount: user ? listBoards({ userId: user.id }).length : null
+        localBoardCount: listBoards({ userId: user.id }).length
       });
     },
 
-    /** GET /api/redis/status — Redis Cloud health check */
+    /** GET /api/redis/status — Redis Cloud health check (authenticated) */
     async redisStatusApi(req, res) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const status = await checkRedisConnection();
-      return sendJson(res, 200, { ok: status.connected, ...status });
+      return sendJson(res, 200, { ok: status.connected, connected: status.connected, latencyMs: status.latencyMs ?? null });
     },
 
     /** GET /api/redis/search?scope=boards|crm|leaf&q=... — RediSearch full-text query */
@@ -888,19 +869,23 @@ export function createApi(limiter) {
       const query = (url.searchParams.get('q') || '').trim();
       const starredOnly = url.searchParams.get('starred') === '1';
       const slug = (url.searchParams.get('slug') || '').trim();
+      const orgCtx = getActiveOrgContext(user.id);
+      const workspaceId = (url.searchParams.get('workspaceId') || '').trim() ||
+        (orgCtx && orgCtx.activeOrg && orgCtx.activeOrg.id) ||
+        'default';
 
       // Always hydrate from Convex first so boards created/edited on another device appear immediately
-      const cacheKey = `boards:${user.id}:${starredOnly ? 'starred' : 'all'}`;
-      await hydrateUserBoardsFromConvex(user.id);
+      const cacheKey = `boards:${user.id}:${workspaceId}:${starredOnly ? 'starred' : 'all'}`;
+      await hydrateUserBoardsFromConvex(user.id, workspaceId);
 
       // Pretty URLs carry the board title, not its id: /app/data-quantals-plan
       if (slug) {
         const board = findBoardBySlug(slug, user.id);
         if (!board) return sendJson(res, 404, { error: 'Board not found.' });
-        return sendJson(res, 200, { board, boards: [board] });
+        return sendJson(res, 200, { board, boards: [board], workspaceId });
       }
 
-      const allBoards = listBoards({ query, starredOnly, userId: user.id });
+      const allBoards = listBoards({ query, starredOnly, userId: user.id, workspaceId });
       const rawLimit = Number(url.searchParams.get('limit') || 0);
       const rawOffset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0);
       const limit = rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 0;
@@ -912,7 +897,44 @@ export function createApi(limiter) {
         cacheSet(cacheKey, { boards: allBoards }, 120).catch(() => {});
         allBoards.slice(0, 50).forEach((b) => { indexBoardInRedis(user.id, b).catch(() => {}); });
       }
-      return sendJson(res, 200, { boards, total, hasMore, nextOffset });
+      return sendJson(res, 200, { boards, total, hasMore, nextOffset, workspaceId });
+    },
+
+    /** POST /api/boards/:id/access — record per-user MRU board open timestamp */
+    async recordBoardAccessApi(req, res, boardId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body = {};
+      try {
+        body = await readJson(req);
+      } catch {
+        body = {};
+      }
+      let board = getBoardById(boardId, user.id) || findBoardBySlug(boardId, user.id);
+      if (!board) {
+        const hydrated = await hydrateBoardFromConvex(boardId, user.id);
+        if (hydrated) board = hydrated;
+      }
+      if (!board) return sendJson(res, 404, { error: 'Board not found.' });
+      const orgCtx = getActiveOrgContext(user.id);
+      const workspaceId = String((body && body.workspaceId) || '').trim() ||
+        (orgCtx && orgCtx.activeOrg && orgCtx.activeOrg.id) ||
+        'default';
+      const activity = recordBoardAccess({
+        userId: user.id,
+        workspaceId,
+        boardId: board.id
+      });
+      cacheDel(`boards:${user.id}:${workspaceId}:all`).catch(() => {});
+      cacheDel(`boards:${user.id}:${workspaceId}:starred`).catch(() => {});
+      cacheDel(`boards:${user.id}:all`).catch(() => {});
+      cacheDel(`boards:${user.id}:starred`).catch(() => {});
+      return sendJson(res, 200, {
+        ok: true,
+        boardId: board.id,
+        workspaceId,
+        lastOpenedAt: activity ? activity.lastOpenedAt : Date.now()
+      });
     },
 
     /** POST /api/boards */
@@ -973,6 +995,120 @@ export function createApi(limiter) {
       if (hydrated) board = hydrated;
       if (!board) return sendJson(res, 404, { error: 'Board not found.' });
       return sendJson(res, 200, { board });
+    },
+
+    /** GET /api/boards/:id/versions — list saved checkpoints chronologically */
+    async listBoardVersionsApi(req, res, boardId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let board = getBoardById(boardId, user.id) || findBoardBySlug(boardId, user.id);
+      if (!board) board = await hydrateBoardFromConvex(boardId, user.id);
+      if (!board) return sendJson(res, 404, { error: 'Board not found.' });
+      const versions = await listBoardVersions(user.id, board.id);
+      return sendJson(res, 200, { ok: true, versions });
+    },
+
+    /** POST /api/boards/:id/versions — save a manual checkpoint snapshot */
+    async createBoardVersionApi(req, res, boardId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body = {};
+      try {
+        body = await readJson(req, DOCUMENT_MAX_BYTES);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      let board = getBoardById(boardId, user.id) || findBoardBySlug(boardId, user.id);
+      if (!board) board = await hydrateBoardFromConvex(boardId, user.id);
+      if (!board) return sendJson(res, 404, { error: 'Board not found.' });
+      const access = resolveBoardAccess(board.id, user.id);
+      if (access && access.canEdit === false) {
+        return sendJson(res, 403, { error: 'You do not have permission to create checkpoints on this board.' });
+      }
+
+      const snapshotData = body.snapshotData !== undefined
+        ? body.snapshotData
+        : (board.state || {});
+      const createdBy = String(user.name || user.email || 'Workspace Member');
+      const version = await createBoardVersion(user.id, board.id, {
+        label: body.label || '',
+        snapshotData,
+        createdBy
+      });
+      return sendJson(res, 201, { ok: true, version });
+    },
+
+    /** POST /api/boards/:id/versions/:versionId/restore — Safe Restore Flow */
+    async restoreBoardVersionApi(req, res, boardId, versionId) {
+      const user = await auth(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
+      let body = {};
+      try {
+        body = await readJson(req, DOCUMENT_MAX_BYTES);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      let board = getBoardById(boardId, user.id) || findBoardBySlug(boardId, user.id);
+      if (!board) board = await hydrateBoardFromConvex(boardId, user.id);
+      if (!board) return sendJson(res, 404, { error: 'Board not found.' });
+      const access = resolveBoardAccess(board.id, user.id);
+      if (access && access.canEdit === false) {
+        return sendJson(res, 403, { error: 'You do not have permission to restore checkpoints on this board.' });
+      }
+
+      // Ensure remote versions are hydrated locally before looking up versionId
+      await listBoardVersions(user.id, board.id);
+      const targetVersion = getBoardVersion(board.id, versionId);
+      if (!targetVersion) {
+        return sendJson(res, 404, { error: 'Checkpoint version not found.' });
+      }
+
+      let parsedSnapshot;
+      try {
+        parsedSnapshot = JSON.parse(targetVersion.snapshotData);
+      } catch {
+        return sendJson(res, 400, { error: 'Saved checkpoint data is invalid JSON.' });
+      }
+
+      // 1. Safe Restore: automatically save the current live board as "Before restore" first
+      const liveSnapshot = body.currentSnapshot !== undefined
+        ? body.currentSnapshot
+        : (board.state || {});
+      const createdBy = String(user.name || user.email || 'Workspace Member');
+      const backupVersion = await createBoardVersion(user.id, board.id, {
+        label: 'Before restore',
+        snapshotData: liveSnapshot,
+        createdBy
+      });
+
+      // 2. Overwrite the active board state with the selected snapshot
+      const nextState = (parsedSnapshot && typeof parsedSnapshot === 'object' && parsedSnapshot.boardState)
+        ? parsedSnapshot.boardState
+        : parsedSnapshot;
+      const updatedBoard = upsertBoard({
+        id: board.id,
+        userId: user.id,
+        state: nextState
+      });
+      if (updatedBoard?._convexSyncPromise) {
+        const syncRes = await updatedBoard._convexSyncPromise;
+        if (syncRes && syncRes.staleRejected) {
+          const nextVer = Math.max(Number(updatedBoard.version || 1), Number(syncRes.stateVersion || syncRes.version || 1)) + 1;
+          await syncBoardToConvex({ ...updatedBoard, version: nextVer }, user.id);
+        }
+      }
+      cacheDel(`boards:${user.id}:all`).catch(() => {});
+      cacheDel(`boards:${user.id}:starred`).catch(() => {});
+
+      const versions = await listBoardVersions(user.id, board.id);
+      return sendJson(res, 200, {
+        ok: true,
+        board: updatedBoard,
+        backupVersion,
+        restoredVersion: targetVersion,
+        snapshot: parsedSnapshot,
+        versions
+      });
     },
 
     /** PUT /api/boards/:id */
@@ -1571,6 +1707,13 @@ export function createApi(limiter) {
           '{"answer":"Clear, executive-ready markdown answer (concise paragraphs or bullet points)","relatedIds":["id1","id2"],"suggestedAction":{"label":"Optional action button label","type":"sop|wiki|course|lesson|decision|none","draftTitle":"Optional title","draftBody":"Optional structured draft"}}',
           'Output ONLY valid JSON with no markdown code fences.'
         ].join('\n');
+      } else if (mode === 'template-fill') {
+        systemPrompt = [
+          'You are QuantalFlow AI. The user has already chosen a visual canvas template with a fixed layout, node types, colors, and connectors.',
+          'Your ONLY job is to replace the placeholder text of the existing nodes to fit the user prompt while preserving the exact hierarchy (root -> branches -> sub-nodes) and node IDs.',
+          'Return ONLY a valid JSON object of the form: {"updates":{"<nodeId>":"Concise replacement text"}}.',
+          'Rules: include every provided nodeId, keep root labels under 45 chars and child labels under 70 chars, do NOT invent or remove node IDs, and output NO markdown fences or commentary.'
+        ].join('\n');
       } else if (mode === 'plan-edit') {
         systemPrompt = [
           'You are the planning copilot inside a project-planning workspace.',
@@ -1589,9 +1732,14 @@ export function createApi(limiter) {
       }
 
       const planContext = body.plan ? JSON.stringify(body.plan).slice(0, 14000) : '';
+      const templateNodesContext = (mode === 'template-fill' && Array.isArray(body.nodes) && body.nodes.length)
+        ? JSON.stringify(body.nodes.slice(0, 60)).slice(0, 12000)
+        : '';
       const userContent = planContext
         ? 'Instruction: ' + prompt + '\n\nCURRENT PLAN JSON:\n' + planContext
-        : prompt;
+        : (templateNodesContext
+            ? 'Topic / Prompt: ' + prompt + '\n\nEXISTING TEMPLATE NODES JSON:\n' + templateNodesContext
+            : prompt);
 
       try {
         const ai = await callAiRouter({
@@ -1613,8 +1761,11 @@ export function createApi(limiter) {
         try {
           const objMatch = content.match(/\{[\s\S]*\}/);
           const arrMatch = content.match(/\[[\s\S]*\]/);
-          if (mode === 'plan-edit') {
+          if (mode === 'plan-edit' || mode === 'template-fill') {
             if (objMatch) structured = JSON.parse(objMatch[0]);
+            if (mode === 'template-fill' && structured && structured.updates && typeof structured.updates === 'object') {
+              ideas = Object.values(structured.updates).map(String);
+            }
           } else if ((mode === 'mindmap' || mode === 'flow' || mode === 'kanban') && objMatch) {
             structured = JSON.parse(objMatch[0]);
             if (structured.branches && Array.isArray(structured.branches)) {
@@ -2843,6 +2994,7 @@ export function createApi(limiter) {
 
     /** POST /api/leads — Persist marketing / enterprise contact form leads to Convex */
     async createLeadApi(req, res) {
+      if (!guard(req, res, 'leads')) return;
       let body;
       try {
         body = await readJson(req, 64 * 1024);
@@ -3518,6 +3670,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3598,6 +3753,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3629,6 +3787,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3666,6 +3827,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3699,6 +3863,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3740,6 +3907,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3793,6 +3963,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3837,6 +4010,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3873,6 +4049,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       try {
@@ -3919,6 +4098,9 @@ export function createApi(limiter) {
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
       if (!ctx.activeOrg) return sendJson(res, 404, { error: 'No active organisation.' });
+      if (ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required for this organisation action.' });
+      }
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       const id = addOrgMemoryItem({
@@ -3963,6 +4145,9 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
+      if (ctx.activeOrg && ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: Viewers and Guests cannot create memory records.' });
+      }
       const scopeOrgId = resolveMemoryScopeOrgId(user, ctx.activeOrg);
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
@@ -4016,6 +4201,9 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
+      if (ctx.activeOrg && ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: Viewers and Guests cannot modify memory records.' });
+      }
       const scopeOrgId = resolveMemoryScopeOrgId(user, ctx.activeOrg);
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
@@ -4042,8 +4230,11 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
+      if (ctx.activeOrg && ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: Viewers and Guests cannot delete memory records.' });
+      }
       const scopeOrgId = resolveMemoryScopeOrgId(user, ctx.activeOrg);
-      const result = deleteMemoryRecord({ orgId: scopeOrgId, id });
+      const result = deleteMemoryRecord({ orgId: scopeOrgId, id, actorId: user.id });
       if (!result.deleted) return sendJson(res, 404, { error: 'Memory record not found.' });
       recordActivity({
         req,
@@ -4069,6 +4260,9 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
+      if (ctx.activeOrg && ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required to update memory settings.' });
+      }
       const scopeOrgId = resolveMemoryScopeOrgId(user, ctx.activeOrg);
       let body = {};
       try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
@@ -4081,6 +4275,9 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       const ctx = getActiveOrgContext(user.id);
+      if (ctx.activeOrg && ctx.permissions && !ctx.permissions.canEditContent) {
+        return sendJson(res, 403, { error: 'Forbidden: edit permission required to synthesize memory.' });
+      }
       const scopeOrgId = resolveMemoryScopeOrgId(user, ctx.activeOrg);
       try {
         const result = await synthesizeMemoryFromActivity({ orgId: scopeOrgId, actor: user });

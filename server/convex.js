@@ -69,8 +69,8 @@ export function candidateConvexUserIds(userId) {
 
 function authHeaders() {
   const key = config.convex.deployKey;
-  if (!key || key.startsWith('preview:') || key.startsWith('dev:') || key.startsWith('prod:')) return {};
-  return {};
+  if (!key) return {};
+  return { Authorization: `Convex ${key}` };
 }
 
 async function postConvex(kind, path, args = {}) {
@@ -187,30 +187,74 @@ export async function syncBoardToConvex(board, userId, convexBoardId) {
   }
 }
 
-export async function fetchBoardsFromConvex(userId, { query = '', starredOnly = false } = {}) {
+export async function recordBoardAccessInConvex(userId, workspaceId, boardId, lastOpenedAt = Date.now()) {
+  if (!userId || !boardId || config.isTest) return null;
+  const uid = resolveConvexUserId(userId);
+  const wsId = String(workspaceId || 'default').trim() || 'default';
+  const rawId = String(boardId);
+  const canonicalBoardId = rawId.includes('~') ? `${rawId.split('~')[0]}~${uid}` : rawId;
+  try {
+    return await convexMutation('boards:recordBoardAccess', {
+      userId: uid,
+      workspaceId: wsId,
+      boardId: canonicalBoardId,
+      lastOpenedAt: Number(lastOpenedAt) || Date.now()
+    });
+  } catch (err) {
+    console.error('[convex] recordBoardAccess failed:', err.message);
+    return null;
+  }
+}
+
+export async function fetchBoardsFromConvex(userId, { workspaceId = 'default', query = '', starredOnly = false } = {}) {
   if (!userId || config.isTest) return null;
+  const wsId = String(workspaceId || 'default').trim() || 'default';
   const candidates = candidateConvexUserIds(userId);
   const merged = new Map();
   let anySucceeded = false;
   for (const uid of candidates) {
-    const rows = await convexQuery('boards:list', {
+    let rows = await convexQuery('boards:getWorkspaceBoards', {
       userId: uid,
+      workspaceId: wsId,
       query: query || undefined,
       starredOnly: Boolean(starredOnly)
     });
+    if (!Array.isArray(rows)) {
+      rows = await convexQuery('boards:list', {
+        userId: uid,
+        query: query || undefined,
+        starredOnly: Boolean(starredOnly)
+      });
+    }
     if (Array.isArray(rows)) {
       anySucceeded = true;
       for (const b of rows) {
         if (!b || !b.id) continue;
         const prev = merged.get(b.id);
+        const prevOpened = prev && prev.lastOpenedAt != null ? Number(prev.lastOpenedAt) : null;
+        const nextOpened = b.lastOpenedAt != null ? Number(b.lastOpenedAt) : null;
+        const bestOpened =
+          prevOpened != null && nextOpened != null
+            ? Math.max(prevOpened, nextOpened)
+            : (nextOpened != null ? nextOpened : prevOpened);
         if (!prev || Number(b.updatedAt || 0) > Number(prev.updatedAt || 0)) {
-          merged.set(b.id, b);
+          merged.set(b.id, { ...b, lastOpenedAt: bestOpened });
+        } else if (bestOpened !== prevOpened) {
+          merged.set(b.id, { ...prev, lastOpenedAt: bestOpened });
         }
       }
     }
   }
   if (!anySucceeded) return null;
-  return Array.from(merged.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return Array.from(merged.values()).sort((a, b) => {
+    const aOpened = a.lastOpenedAt != null;
+    const bOpened = b.lastOpenedAt != null;
+    if (aOpened && bOpened && b.lastOpenedAt !== a.lastOpenedAt) {
+      return Number(b.lastOpenedAt) - Number(a.lastOpenedAt);
+    }
+    if (aOpened !== bOpened) return aOpened ? -1 : 1;
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
 }
 
 export async function fetchBoardFromConvex(boardId, userId) {
@@ -863,6 +907,35 @@ export function saveTodoSettingsInConvex(userId, settings) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Board Version Checkpoints (boardVersions)
+ * ------------------------------------------------------------------ */
+
+export async function listBoardVersionsFromConvex(userId, boardId) {
+  if (!userId || !boardId || config.isTest) return null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    const rows = await convexQuery('boardVersions:listByBoard', {
+      userId: uid,
+      boardId: String(boardId)
+    });
+    if (Array.isArray(rows) && rows.length) return rows;
+  }
+  return [];
+}
+
+export function createBoardVersionInConvex(userId, version) {
+  if (!userId || !version || !version.boardId || config.isTest) return Promise.resolve(null);
+  return convexMutation('boardVersions:create', {
+    userId: resolveConvexUserId(userId),
+    versionId: String(version.id),
+    boardId: String(version.boardId),
+    label: String(version.label || ''),
+    snapshotData: String(version.snapshotData || '{}'),
+    createdBy: String(version.createdBy || ''),
+    createdAt: Number(version.createdAt || Date.now())
+  });
+}
+
+/* ------------------------------------------------------------------ *
  * Leaf Workspace (leafWorkspaces)
  * ------------------------------------------------------------------ */
 
@@ -1275,4 +1348,71 @@ export async function getActivityLogsFromConvex(userId, { isAdmin = false, limit
   } catch {
     return [];
   }
+}
+
+/* ---------------- Organisational Memory Engine (Convex sync) ---------------- */
+
+export async function listMemoryRecordsFromConvex(userId, orgId, { status, limit = 200 } = {}) {
+  if (!userId || !orgId || config.isTest) return [];
+  try {
+    const args = {
+      userId: resolveConvexUserId(userId),
+      orgId: String(orgId),
+      limit: Number(limit) || 200
+    };
+    if (status) args.status = String(status).toLowerCase();
+    const rows = await convexQuery('memory:listByOrg', args);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function syncMemoryRecordToConvex(userId, record) {
+  if (!userId || !record || !record.orgId || config.isTest) return null;
+  const validTypes = new Set(['decision', 'lesson', 'pattern', 'risk', 'playbook', 'milestone', 'fact', 'process', 'context']);
+  const validStatuses = new Set(['draft', 'candidate', 'validated', 'archived']);
+  const rawType = String(record.category || record.type || 'decision').toLowerCase();
+  const rawStatus = String(record.status || 'validated').toLowerCase();
+  return convexMutation('memory:upsertRecord', {
+    userId: resolveConvexUserId(userId),
+    orgId: String(record.orgId),
+    recordId: String(record.id || record.recordId),
+    type: validTypes.has(rawType) ? rawType : 'decision',
+    status: validStatuses.has(rawStatus) ? rawStatus : 'validated',
+    title: String(record.title || '').slice(0, 240),
+    summary: String(record.summary || '').slice(0, 4000),
+    evidenceJson: JSON.stringify({
+      projectName: record.projectName || '',
+      whyHappened: record.whyHappened || '',
+      lessonLearned: record.lessonLearned || '',
+      recommendation: record.recommendation || '',
+      impactLevel: record.impactLevel || 'Medium',
+      evidenceIds: record.evidenceIds || []
+    }),
+    tags: Array.isArray(record.tags) ? record.tags.map(String) : [],
+    confidence: Number(record.confidence) || 100,
+    source: String(record.sourceLabel || record.source || 'Manual entry'),
+    createdAt: Number(record.createdAt) || Date.now(),
+    updatedAt: Number(record.updatedAt) || Date.now()
+  }).catch(() => null);
+}
+
+export async function deleteMemoryRecordFromConvex(userId, orgId, recordId) {
+  if (!userId || !orgId || !recordId || config.isTest) return null;
+  return convexMutation('memory:deleteRecord', {
+    userId: resolveConvexUserId(userId),
+    orgId: String(orgId),
+    recordId: String(recordId)
+  }).catch(() => null);
+}
+
+export async function syncMemorySettingsToConvex(userId, orgId, settings) {
+  if (!userId || !orgId || !settings || config.isTest) return null;
+  return convexMutation('memory:saveSettings', {
+    userId: resolveConvexUserId(userId),
+    orgId: String(orgId),
+    evidenceThreshold: Number(settings.minEvidenceThreshold || settings.evidenceThreshold) || 3,
+    autoSynthesize: Boolean(settings.autoSynthesize ?? true)
+  }).catch(() => null);
 }

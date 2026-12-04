@@ -33,6 +33,10 @@ db.exec(`
 db.exec('CREATE INDEX IF NOT EXISTS idx_activity_timestamp ON activity_logs(timestamp DESC)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id, timestamp DESC)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_activity_action ON activity_logs(action_type, timestamp DESC)');
+try {
+  db.exec("ALTER TABLE activity_logs ADD COLUMN org_id TEXT NOT NULL DEFAULT ''");
+} catch {}
+db.exec('CREATE INDEX IF NOT EXISTS idx_activity_org ON activity_logs(org_id, timestamp DESC)');
 
 // Database-level immutability guards: logs can ONLY be inserted and read.
 db.exec(`
@@ -102,9 +106,9 @@ export function extractRequestMeta(req) {
 
 const insertStmt = db.prepare(`
   INSERT INTO activity_logs (
-    id, timestamp, actor_id, actor_name, actor_email, actor_avatar,
+    id, timestamp, org_id, actor_id, actor_name, actor_email, actor_avatar,
     action_type, description, target_name, target_link, target_id, metadata_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 /**
@@ -114,6 +118,7 @@ const insertStmt = db.prepare(`
 export function recordActivity({
   req = null,
   actor = null,
+  orgId = '',
   actionType = 'System',
   description = '',
   target = null,
@@ -124,6 +129,7 @@ export function recordActivity({
   try {
     const id = `act_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
     const timestamp = Date.now();
+    const cleanOrgId = orgId ? String(orgId) : '';
     const isSystem = !actor || actor === 'System' || actor.id === 'System';
     const actorId = isSystem ? 'System' : String(actor.id);
     const actorName = isSystem ? 'System' : String(actor.name || actor.email || `User #${actor.id}`);
@@ -156,6 +162,7 @@ export function recordActivity({
     insertStmt.run(
       id,
       timestamp,
+      cleanOrgId,
       actorId,
       actorName,
       actorEmail,
@@ -170,6 +177,7 @@ export function recordActivity({
     syncActivityToConvex({
       logId: id,
       userId: actorId,
+      orgId: cleanOrgId || undefined,
       actorName,
       actorEmail,
       actorAvatar,

@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { config } from './config.js';
+import {
+  syncMemoryRecordToConvex,
+  deleteMemoryRecordFromConvex,
+  syncMemorySettingsToConvex
+} from './convex.js';
 
 /**
  * AI-Powered Organisational Memory Engine (`server/memory-engine.js`)
@@ -389,7 +394,11 @@ export function createMemoryRecord({
     now
   );
 
-  return hydrateRecord(db.prepare('SELECT * FROM org_memory_records WHERE id = ?').get(id), true);
+  const created = hydrateRecord(db.prepare('SELECT * FROM org_memory_records WHERE id = ?').get(id), true);
+  if (created && authorId) {
+    syncMemoryRecordToConvex(authorId, created);
+  }
+  return created;
 }
 
 /** Upsert by stable dedupeKey; merges new evidence; NEVER recreates Archived records */
@@ -482,11 +491,18 @@ export function updateMemoryRecord({ orgId, id, patch }) {
     nextCat, nextTitle, nextSummary, nextWhy, nextLesson, nextRec, nextProj, nextImpact, nextStatus, Date.now(), String(id), String(orgId)
   );
 
-  return hydrateRecord(db.prepare('SELECT * FROM org_memory_records WHERE id = ?').get(String(id)), true);
+  const updated = hydrateRecord(db.prepare('SELECT * FROM org_memory_records WHERE id = ?').get(String(id)), true);
+  if (updated && updated.authorId) {
+    syncMemoryRecordToConvex(updated.authorId, updated);
+  }
+  return updated;
 }
 
-export function deleteMemoryRecord({ orgId, id }) {
+export function deleteMemoryRecord({ orgId, id, actorId = null }) {
   const res = db.prepare('DELETE FROM org_memory_records WHERE id = ? AND org_id = ?').run(String(id), String(orgId));
+  if (res.changes > 0 && actorId) {
+    deleteMemoryRecordFromConvex(actorId, orgId, id);
+  }
   return { deleted: res.changes > 0 };
 }
 
@@ -540,7 +556,17 @@ export function listMemoryRecords({ orgId, category = 'all', search = '', source
  */
 export async function synthesizeMemoryFromActivity({ orgId, actor }) {
   const { minEvidenceThreshold } = getMemorySettings(orgId);
-  const recentLogs = db.prepare('SELECT * FROM activity_logs ORDER BY timestamp DESC LIMIT 120').all();
+  const actorId = actor && actor.id != null ? String(actor.id) : '';
+  let recentLogs = [];
+  try {
+    recentLogs = db
+      .prepare("SELECT * FROM activity_logs WHERE org_id = ? OR (org_id = '' AND actor_id = ?) ORDER BY timestamp DESC LIMIT 120")
+      .all(String(orgId), actorId);
+  } catch {
+    recentLogs = db
+      .prepare('SELECT * FROM activity_logs WHERE actor_id = ? ORDER BY timestamp DESC LIMIT 120')
+      .all(actorId);
+  }
 
   const buckets = [
     {

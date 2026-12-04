@@ -80,19 +80,6 @@
   border-bottom: 1px solid var(--lf-line);
   background: #ffffff;
 }
-.lf-brand-wrap { display: flex; align-items: center; gap: 8px; padding-right: 6px; }
-.lf-logo-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #ffffff !important;
-  font-size: 12px;
-  font-weight: 700;
-  background: linear-gradient(135deg, #16a34a, #1868db) !important;
-}
 .lf-crumbs {
   display: flex;
   align-items: center;

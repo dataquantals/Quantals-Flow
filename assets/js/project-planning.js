@@ -1679,7 +1679,7 @@
     if (!ok) return;
 
     var projectName = state.projectName || 'Untitled Project';
-    fetch(planApiUrl(), { method: 'DELETE' })
+    fetch(planApiUrl(), { method: 'DELETE', credentials: 'same-origin' })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();

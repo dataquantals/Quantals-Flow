@@ -1,5 +1,5 @@
 import { mutation, query } from './_generated/server.js';
-import { v } from 'convex/values';
+import { v, ConvexError } from 'convex/values';
 import { requireUser } from './authHelpers';
 
 function toNum(val) {
@@ -70,11 +70,12 @@ export const upsertReceipt = mutation({
   },
   handler: async (ctx, args) => {
     const userId = requireUser(args);
-    let rData = {};
+    let rData;
     try {
-      rData = JSON.parse(args.receiptJson || '{}') || {};
+      rData = JSON.parse(args.receiptJson || '{}');
+      if (!rData || typeof rData !== 'object' || Array.isArray(rData)) throw new Error('Expected JSON object');
     } catch {
-      rData = {};
+      throw new ConvexError('Invalid receiptJson payload; refusing to overwrite existing receipt');
     }
 
     const rno = toStr(rData.qno || rData.rno || 'RCP-001').trim() || 'RCP-001';
