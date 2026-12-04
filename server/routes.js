@@ -375,13 +375,20 @@ export function createApi(limiter) {
 
       let user = findUserByEmail(email);
 
-      // Convex Auth lookup if user does not exist locally yet
-      if (!user && !config.isTest) {
+      // Reconcile with Convex Auth (authoritative across instances) so stale local
+      // hashes never override a user's real Convex password and cold-start instances
+      // hydrate missing accounts seamlessly.
+      if (!config.isTest) {
         try {
           const remote = await getConvexUserByEmail(email);
           if (remote && remote.passwordHash) {
-            upsertLocalUserFromConvex(remote);
-            user = findUserByEmail(email);
+            if (!user) {
+              upsertLocalUserFromConvex(remote);
+              user = findUserByEmail(email);
+            } else if (remote.passwordHash !== user.password_hash) {
+              updateUserPassword(user.id, remote.passwordHash);
+              user.password_hash = remote.passwordHash;
+            }
           }
         } catch {}
       }
@@ -390,20 +397,6 @@ export function createApi(limiter) {
       // take a similar amount of time (avoids user enumeration by timing).
       let stored = user ? user.password_hash : 'scrypt$16384$8$1$AAAA$AAAA';
       let ok = await verifyPassword(password, stored);
-
-      if (user && !ok && !config.isTest) {
-        try {
-          const remote = await getConvexUserByEmail(email);
-          if (remote && remote.passwordHash && remote.passwordHash !== user.password_hash) {
-            const remoteOk = await verifyPassword(password, remote.passwordHash);
-            if (remoteOk) {
-              updateUserPassword(user.id, remote.passwordHash);
-              user.password_hash = remote.passwordHash;
-              ok = true;
-            }
-          }
-        } catch {}
-      }
 
       if (!user || !ok) {
         recordActivity({
@@ -442,7 +435,11 @@ export function createApi(limiter) {
 
       const wsRole = getEffectiveWorkspaceRole(user);
       acceptPendingOrgInvitationsForUser(user);
-      const orgCtx = getActiveOrgContext(user.id);
+      let orgCtx = getActiveOrgContext(user.id);
+      if (!orgCtx.organizations.length && !config.isTest) {
+        await hydrateOrgDirectoryFromConvex(user.id);
+        orgCtx = getActiveOrgContext(user.id);
+      }
       const needsOnboarding = Number(user.onboarding_completed_at) > 0
         ? false
         : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
@@ -485,7 +482,11 @@ export function createApi(limiter) {
       acceptPendingOrgInvitationsForUser(user);
       const wsRole = getEffectiveWorkspaceRole(user);
       const caps = capabilitiesForRole(wsRole);
-      const orgCtx = getActiveOrgContext(user.id);
+      let orgCtx = getActiveOrgContext(user.id);
+      if (!orgCtx.organizations.length && !config.isTest) {
+        await hydrateOrgDirectoryFromConvex(user.id);
+        orgCtx = getActiveOrgContext(user.id);
+      }
       const needsOnboarding = Number(user.onboarding_completed_at) > 0
         ? false
         : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
@@ -788,7 +789,11 @@ export function createApi(limiter) {
         try { db.prepare('UPDATE users SET clerk_user_id = ? WHERE id = ?').run(identity.clerkUserId, user.id); } catch {}
       }
       acceptPendingOrgInvitationsForUser(user);
-      const orgCtx = getActiveOrgContext(user.id);
+      let orgCtx = getActiveOrgContext(user.id);
+      if (!orgCtx.organizations.length && !config.isTest) {
+        await hydrateOrgDirectoryFromConvex(user.id);
+        orgCtx = getActiveOrgContext(user.id);
+      }
       const needsOnboarding = Number(user.onboarding_completed_at) > 0
         ? false
         : (orgCtx.needsOnboarding ? true : (markUserOnboardingComplete(user.id).catch(() => {}), false));
@@ -3627,7 +3632,11 @@ export function createApi(limiter) {
       const user = await auth(req, res);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated.' });
       acceptPendingOrgInvitationsForUser(user);
-      const ctx = getActiveOrgContext(user.id);
+      let ctx = getActiveOrgContext(user.id);
+      if (!ctx.organizations.length && !config.isTest) {
+        await hydrateOrgDirectoryFromConvex(user.id);
+        ctx = getActiveOrgContext(user.id);
+      }
       return sendJson(res, 200, {
         ok: true,
         ...ctx,

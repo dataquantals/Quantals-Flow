@@ -131,6 +131,21 @@ export const findByEmail = query({
   },
 });
 
+export const findAllByEmail = query({
+  args: { secret: v.string(), email: v.string() },
+  handler: async (ctx, args) => {
+    assertServer(args.secret);
+    const normalized = args.email.trim().toLowerCase();
+    const byIdx = await ctx.db
+      .query("users")
+      .withIndex("by_email", (q) => q.eq("email", normalized))
+      .collect();
+    if (byIdx.length > 0) return byIdx;
+    const all = await ctx.db.query("users").collect();
+    return all.filter((u) => (u.email || "").trim().toLowerCase() === normalized);
+  },
+});
+
 export const upsertUser = mutation({
   args: {
     secret: v.string(),

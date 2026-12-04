@@ -8,28 +8,10 @@ import { syncUserToConvex } from './convex.js';
 
 const accounts = [
   {
-    email: 'dataquantals@gmail.com',
-    name: 'Owner',
-    role: 'owner',
-    password: '12345678'
-  },
-  {
-    email: 'mumbarich3@gmail.com',
-    name: 'Richard Mumba',
-    role: 'member',
-    password: '12345678'
-  },
-  {
-    email: 'dataqauntals@gmail.com',
-    name: 'Data Quantals',
-    role: 'owner',
-    password: '12345678'
-  },
-  {
-    email: 'mumbarich@gmail.com',
-    name: 'Mumbarich',
-    role: 'member',
-    password: '12345678'
+    email: config.seed.email,
+    name: config.seed.name,
+    role: config.seed.role || 'owner',
+    password: config.seed.password
   }
 ];
 

@@ -12,6 +12,7 @@ import type * as activity from "../activity.js";
 import type * as auth from "../auth.js";
 import type * as authHelpers from "../authHelpers.js";
 import type * as backups from "../backups.js";
+import type * as boardVersions from "../boardVersions.js";
 import type * as boards from "../boards.js";
 import type * as crm from "../crm.js";
 import type * as crons from "../crons.js";
@@ -22,6 +23,7 @@ import type * as invoices from "../invoices.js";
 import type * as knowledge from "../knowledge.js";
 import type * as leads from "../leads.js";
 import type * as leaf from "../leaf.js";
+import type * as memory from "../memory.js";
 import type * as migrations from "../migrations.js";
 import type * as notepad from "../notepad.js";
 import type * as orgs from "../orgs.js";
@@ -45,6 +47,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   authHelpers: typeof authHelpers;
   backups: typeof backups;
+  boardVersions: typeof boardVersions;
   boards: typeof boards;
   crm: typeof crm;
   crons: typeof crons;
@@ -55,6 +58,7 @@ declare const fullApi: ApiFromModules<{
   knowledge: typeof knowledge;
   leads: typeof leads;
   leaf: typeof leaf;
+  memory: typeof memory;
   migrations: typeof migrations;
   notepad: typeof notepad;
   orgs: typeof orgs;
@@ -98,5 +102,4 @@ export declare const components: {
   auth: import("@convex-dev/auth/_generated/component.js").ComponentApi<"auth">;
   authPasskey: import("@convex-dev/auth/components/passkey/_generated/component.js").ComponentApi<"authPasskey">;
   authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
-  authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
 };

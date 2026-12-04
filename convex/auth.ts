@@ -1,7 +1,6 @@
 import { components, internal } from "./_generated/api";
 import { env } from "./_generated/server";
 import { setupConvexAuth } from "@convex-dev/auth/server";
-import { setupGoogle } from "@convex-dev/auth/methods/google/server";
 import { setupUsernamePasskey } from "@convex-dev/auth/methods/username-passkey/server";
 
 const auth = setupConvexAuth({ component: components.auth });
@@ -23,16 +22,6 @@ const allowedOrigins = Array.from(
     "http://127.0.0.1:12000",
   ])
 );
-
-export const {
-  startSignInWithGoogle,
-  completeSignInWithGoogle,
-} = setupGoogle(auth, {
-  component: components.authGoogle,
-  allowedRedirectOrigins: allowedOrigins,
-}).attachUserCallbacks({
-  createUser: internal.users.createUser,
-});
 
 export const {
   startSignInWithUsernamePasskey,

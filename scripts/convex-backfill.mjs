@@ -20,6 +20,9 @@ if (!config.convex.syncSecret) {
 const boards = db
   .prepare('SELECT id, user_id, title, category, starred, state_json FROM boards WHERE user_id IS NOT NULL')
   .all();
+const boardActivity = db
+  .prepare('SELECT user_id, workspace_id, board_id, last_opened_at, last_active_module FROM user_board_activity')
+  .all();
 const plans = db
   .prepare('SELECT board_id, user_id, plan_json FROM project_plans WHERE user_id IS NOT NULL')
   .all();
@@ -93,6 +96,19 @@ for (const b of boards) {
       category: b.category || 'Strategy & Planning',
       starred: Boolean(b.starred),
       stateJson: JSON.stringify(parse(b.state_json))
+    })
+  );
+}
+
+console.log('board activity');
+for (const act of boardActivity) {
+  await step(`${act.board_id} (user ${act.user_id})`, () =>
+    convexMutation('boards:recordBoardAccess', {
+      userId: String(act.user_id),
+      workspaceId: String(act.workspace_id || 'default'),
+      boardId: String(act.board_id),
+      lastOpenedAt: Number(act.last_opened_at || Date.now()),
+      activeModule: act.last_active_module ? String(act.last_active_module) : undefined
     })
   );
 }

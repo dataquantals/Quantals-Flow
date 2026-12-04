@@ -69,8 +69,8 @@ export function candidateConvexUserIds(userId) {
 
 function authHeaders() {
   const key = config.convex.deployKey;
-  if (!key) return {};
-  return { Authorization: `Convex ${key}` };
+  if (!key || key.startsWith('preview:') || key.startsWith('dev:') || key.startsWith('prod:')) return {};
+  return {};
 }
 
 async function postConvex(kind, path, args = {}) {
@@ -1099,6 +1099,7 @@ export async function checkConvexConnection() {
     cloudUrl: config.convex.cloudUrl,
     siteUrl: config.convex.siteUrl,
     deployment: config.convex.deployment || 'dev:agreeable-starfish-202',
+    connected: false,
     reachable: false,
     authenticated: false,
     latencyMs: null
@@ -1111,6 +1112,7 @@ export async function checkConvexConnection() {
     if (ping && ping.ok) {
       info.reachable = true;
       info.authenticated = true;
+      info.connected = true;
       info.latencyMs = Date.now() - startedAt;
       return info;
     }
@@ -1121,6 +1123,7 @@ export async function checkConvexConnection() {
     if (userProbe !== null) {
       info.reachable = true;
       info.authenticated = true;
+      info.connected = true;
       info.latencyMs = Date.now() - startedAt;
       return info;
     }
@@ -1147,30 +1150,38 @@ export async function checkConvexConnection() {
 
 export async function getUserOrgsFromConvex(userId) {
   if (!userId || config.isTest) return [];
-  try {
-    const rows = await convexQuery('orgs:listUserOrgs', { userId: String(userId) });
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return [];
+  const merged = new Map();
+  for (const uid of candidateConvexUserIds(userId)) {
+    try {
+      const rows = await convexQuery('orgs:listUserOrgs', { userId: String(uid) });
+      if (Array.isArray(rows)) {
+        for (const o of rows) {
+          if (o && o.orgId && !merged.has(o.orgId)) merged.set(o.orgId, o);
+        }
+      }
+    } catch {}
   }
+  return Array.from(merged.values());
 }
 
 export async function getOrgDirectoryFromConvex(userId, orgId) {
   if (!userId || !orgId || config.isTest) return null;
-  try {
-    return await convexQuery('orgs:getOrgDirectory', {
-      userId: String(userId),
-      orgId: String(orgId)
-    });
-  } catch {
-    return null;
+  for (const uid of candidateConvexUserIds(userId)) {
+    try {
+      const dir = await convexQuery('orgs:getOrgDirectory', {
+        userId: String(uid),
+        orgId: String(orgId)
+      });
+      if (dir && dir.organization) return dir;
+    } catch {}
   }
+  return null;
 }
 
 export function syncOrgToConvex(ownerUserId, org) {
   if (!ownerUserId || !org || !org.id || config.isTest) return Promise.resolve(null);
   return convexMutation('orgs:upsertOrganization', {
-    userId: String(ownerUserId),
+    userId: resolveConvexUserId(ownerUserId),
     orgId: String(org.id),
     clerkOrgId: org.clerkOrgId ? String(org.clerkOrgId) : undefined,
     name: String(org.name || ''),

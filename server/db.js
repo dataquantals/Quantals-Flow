@@ -94,20 +94,9 @@ registerConvexUserResolver((userId) => {
   return { primary, candidates };
 });
 
-// Seed default users if missing (e.g. serverless cold start)
-(function seedDefaultUsers() {
-  try {
-    const now = Date.now();
-    const insert = db.prepare(`
-      INSERT OR IGNORE INTO users (id, email, name, role, password_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    insert.run(1, 'dataquantals@gmail.com', 'Owner', 'owner', 'scrypt$16384$8$1$CO5QdVMR0vj5W9msSvj3pw$AhT51UQkmP3kKuGqIwg6RyStyurtk4LGqxR645rNwPgT-nGvrcRSQQvFmnvgVXwdaFNjZHq2rpO8bJ8g-TETug', now);
-    insert.run(2, 'mumbarich3@gmail.com', 'Richard Mumba', 'member', 'scrypt$16384$8$1$CO5QdVMR0vj5W9msSvj3pw$AhT51UQkmP3kKuGqIwg6RyStyurtk4LGqxR645rNwPgT-nGvrcRSQQvFmnvgVXwdaFNjZHq2rpO8bJ8g-TETug', now);
-    insert.run(3, 'dataqauntals@gmail.com', 'Data Quantals', 'owner', 'scrypt$16384$8$1$r6ZatIMO-nuOLLgzLl6oDw$uHU31ILaz9yP2u7lrflRuO426JW4nNmmU1P82o3O0l_ROXxgPAsbqbmZRMnpnETgURRHrI-Ay_JEv5VTm7g3yg', now);
-    insert.run(4, 'mumbarich@gmail.com', 'Mumbarich', 'member', 'scrypt$16384$8$1$RgQEHgwWCTRGk9vMm2QcUw$lKP2MojGNgkfmwppHI7KYmkSBbvQP9p_SJFXR2ENIkOp-uT2FwSWG6utqRcHejzED-KHPF5ka8lbwjxSomQNfw', now);
-  } catch {}
-})();
+// Do NOT seed hardcoded accounts with weak default passwords (like `12345678`) on cold start.
+// Serverless instances hydrate real users and their password hashes directly from Convex via
+// `getConvexUserByEmail` / `upsertLocalUserFromConvex`.
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (
